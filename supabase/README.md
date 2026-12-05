@@ -9,6 +9,8 @@
 | --- | --- |
 | `migrations/20261205000000_init.sql` | المخطط الكامل: الجداول، العلاقات، الفهارس، الدوال، RLS، bucket المستندات |
 | `scripts/apply-supabase.ps1` | تطبيق المخطط من PowerShell عبر `psql` |
+| `scripts/apply-supabase-api.ps1` | تطبيق المخطط عبر Management API باستخدام Personal Access Token |
+| `scripts/apply_supabase.py` | تطبيق المخطط عبر Python و`pg8000` باستخدام كلمة مرور قاعدة البيانات |
 
 ## طريقة التطبيق (الأسهل)
 
@@ -26,20 +28,30 @@
 .\scripts\apply-supabase-api.ps1 -AccessToken "sbp_xxxxxxxxxxxxxxxxx"
 ```
 
+## طريقة التطبيق عبر Python
+
+يتطلب Python 3 و`pg8000`:
+
+```powershell
+python -m pip install pg8000
+$env:SUPABASE_DB_PASSWORD = "كلمة-مرور-قاعدة-البيانات"
+python .\scripts\apply_supabase.py
+```
+
 ## طريقة التطبيق عبر psql
 
-يتطلب `psql` مثبتًا، ورابط اتصال قاعدة البيانات (Project Settings → Database):
+يتطلب `psql` مثبتًا. مشروع هذا التطبيق يستخدم Session pooler:
+
+```powershell
+.\scripts\apply-supabase.ps1 `
+  -DatabaseUrl "postgresql://postgres.tkppgneehnkxtbofonhd:PASSWORD@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
+```
+
+إذا كان لديك اتصال IPv6 مباشر يمكن استخدام:
 
 ```powershell
 .\scripts\apply-supabase.ps1 `
   -DatabaseUrl "postgresql://postgres:PASSWORD@db.tkppgneehnkxtbofonhd.supabase.co:5432/postgres"
-```
-
-استخدم رابط **Session pooler** إذا لم يتوفر اتصال IPv4 مباشر:
-
-```powershell
-.\scripts\apply-supabase.ps1 `
-  -DatabaseUrl "postgresql://postgres.tkppgneehnkxtbofonhd:PASSWORD@aws-0-eu-central-1.pooler.supabase.com:5432/postgres"
 ```
 
 ## طريقة التطبيق عبر Supabase CLI

@@ -105,7 +105,15 @@ where email = 'you@example.com';
 تطبيق المخطط عبر سطر الأوامر (بديل):
 
 ```powershell
-.\supabase\scripts\apply-supabase.ps1 -DatabaseUrl "postgresql://postgres:PASSWORD@db.tkppgneehnkxtbofonhd.supabase.co:5432/postgres"
+.\supabase\scripts\apply-supabase.ps1 -DatabaseUrl "postgresql://postgres.tkppgneehnkxtbofonhd:PASSWORD@aws-1-ap-southeast-1.pooler.supabase.com:5432/postgres"
+```
+
+أو عبر Python باستخدام كلمة مرور قاعدة البيانات:
+
+```powershell
+python -m pip install pg8000
+$env:SUPABASE_DB_PASSWORD = "PASSWORD"
+python .\supabase\scripts\apply_supabase.py
 ```
 
 أو عبر Management API باستخدام Personal Access Token:
