@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -37,8 +38,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.CompositionLocalProvider
 import com.najjarlaw.office.data.CaseRecord
 import com.najjarlaw.office.data.DocumentRecord
 import com.najjarlaw.office.data.HearingRecord
@@ -118,22 +121,24 @@ private fun NajjarLawRoot() {
         ),
         typography = AppTypography
     ) {
-        if (session == null) {
-            AuthScreen(
-                client = client,
-                onAuthenticated = { session = it }
-            )
-        } else {
-            AccountGate(
-                repository = repository,
-                session = session!!,
-                onSignOut = {
-                    scope.launch {
-                        client.signOut()
-                        session = null
+        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+            if (session == null) {
+                AuthScreen(
+                    client = client,
+                    onAuthenticated = { session = it }
+                )
+            } else {
+                AccountGate(
+                    repository = repository,
+                    session = session!!,
+                    onSignOut = {
+                        scope.launch {
+                            client.signOut()
+                            session = null
+                        }
                     }
-                }
-            )
+                )
+            }
         }
     }
 }
@@ -145,6 +150,7 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
     var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var isSignUp by remember { mutableStateOf(false) }
+    var rememberLogin by remember { mutableStateOf(true) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -181,7 +187,7 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
             )
             Spacer(Modifier.height(12.dp))
             Text(
-                "مكتب المحامي الدكتور عبدالناصر النجار",
+                "مكتب المحامي د/عبدالناصر النجار",
                 color = Cream,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.ExtraBold,
@@ -230,6 +236,21 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                 isPassword = true
             )
 
+            if (!isSignUp) {
+                Spacer(Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { rememberLogin = !rememberLogin },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(
+                        checked = rememberLogin,
+                        onCheckedChange = { rememberLogin = it },
+                        colors = CheckboxDefaults.colors(checkedColor = Gold, uncheckedColor = Color(0xFF9C9DA4), checkmarkColor = Background)
+                    )
+                    Text("حفظ تسجيل الدخول", color = Color(0xFFD9D5CB), fontSize = 12.sp)
+                }
+            }
+
             if (error != null) {
                 Spacer(Modifier.height(10.dp))
                 Text(
@@ -237,7 +258,7 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                     color = Color(0xFFFF8A80),
                     fontSize = 12.sp,
                     modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.End
+                    textAlign = TextAlign.Start
                 )
             }
             if (notice != null) {
@@ -248,7 +269,7 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                     fontSize = 12.sp,
                     lineHeight = 18.sp,
                     modifier = Modifier.fillMaxWidth(),
-                    textAlign = TextAlign.End
+                    textAlign = TextAlign.Start
                 )
             }
 
@@ -267,7 +288,11 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                                 isSignUp = false
                                 notice = "تم إنشاء الحساب. حسابك الآن بانتظار اعتماد مسؤول النظام، وبعدها يمكنك تسجيل الدخول."
                             } else {
-                                onAuthenticated(client.signIn(identifier.trim(), password))
+                                val session = client.signIn(identifier.trim(), password)
+                                if (!rememberLogin) {
+                                    client.clearSavedSession(keepInMemory = true)
+                                }
+                                onAuthenticated(session)
                             }
                         } catch (e: Exception) {
                             error = friendlyAuthError(e)
@@ -309,7 +334,7 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                 if (isSignUp) {
                     "تُراجع الحسابات الجديدة من مسؤول النظام قبل التفعيل."
                 } else {
-                    "بياناتك محمية بسياسات وصول Supabase (RLS)."
+                    "أدخل اسم المستخدم أو رقم الجوال وكلمة المرور."
                 },
                 color = Color(0xFF85878E),
                 fontSize = 10.sp,
@@ -543,11 +568,7 @@ private fun NajjarLawApp(
     var bookingMessage by remember { mutableStateOf<String?>(null) }
     val isWide = LocalConfiguration.current.screenWidthDp >= 600
     val scope = rememberCoroutineScope()
-    val displayCases = if (data.connected) data.cases else demoCases
-    val displayHearings = if (data.connected) data.hearings else demoHearings
-    val displayDocuments = if (data.connected) data.documents else demoDocuments
-
-    LaunchedEffect(repository) {
+    suspend fun refresh() {
         loading = true
         runCatching { repository.loadPortal() }
             .onSuccess {
@@ -559,6 +580,8 @@ private fun NajjarLawApp(
             }
         loading = false
     }
+
+    LaunchedEffect(repository) { refresh() }
 
     Scaffold(
         containerColor = Background,
@@ -593,27 +616,82 @@ private fun NajjarLawApp(
                     syncError = syncError,
                     onNavigate = { selectedTab = it }
                 )
-                Tab.Cases -> CasesScreen(cases = displayCases)
-                Tab.Calendar -> CalendarScreen(hearings = displayHearings)
-                Tab.Documents -> DocumentsScreen(documents = displayDocuments)
+                Tab.Cases -> CasesScreen(
+                    cases = data.cases,
+                    loading = loading,
+                    canManage = data.profile?.role == "admin" || data.profile?.role == "lawyer" || data.profile?.role == "assistant",
+                    onAddCase = { number: String, title: String, court: String, status: String ->
+                        scope.launch {
+                            syncError = runCatching {
+                                repository.createCase(number, title, court, status)
+                            }.exceptionOrNull()?.message
+                            refresh()
+                        }
+                    }
+                )
+                Tab.Calendar -> CalendarScreen(
+                    hearings = data.hearings,
+                    cases = data.cases,
+                    canManage = data.profile?.role == "admin" || data.profile?.role == "lawyer" || data.profile?.role == "assistant",
+                    onAddHearing = { caseId: String, at: String, room: String, purpose: String ->
+                        scope.launch {
+                            syncError = runCatching {
+                                repository.createHearing(caseId, at, room, purpose)
+                            }.exceptionOrNull()?.message
+                            refresh()
+                        }
+                    }
+                )
+                Tab.Documents -> DocumentsScreen(
+                    documents = data.documents,
+                    canManage = data.profile?.role == "admin" || data.profile?.role == "lawyer" || data.profile?.role == "assistant",
+                    onAddDocument = { title: String, category: String ->
+                        scope.launch {
+                            syncError = runCatching {
+                                repository.createDocument(title, category)
+                            }.exceptionOrNull()?.message
+                            refresh()
+                        }
+                    }
+                )
                 Tab.Profile -> ProfileScreen(
                     profile = data.profile,
                     invoices = data.invoices,
                     bookingMessage = bookingMessage,
-                    onBookConsultation = { type ->
+                    onBookConsultation = { type: String, subject: String, details: String ->
                         scope.launch {
                             val submitted = runCatching {
                                 repository.requestConsultation(
                                     mode = consultationMode(type),
-                                    subject = "استشارة $type",
-                                    details = ""
+                                    subject = subject,
+                                    details = details
                                 )
                             }.getOrDefault(false)
-                            bookingMessage = if (submitted) {
-                                "تم إرسال طلب الاستشارة بنجاح."
-                            } else {
-                                "تعذر إرسال الطلب. تأكد من تسجيل الدخول وتطبيق مخطط قاعدة البيانات."
-                            }
+                            bookingMessage = if (submitted) "تم إرسال طلب الاستشارة بنجاح." else "تعذر إرسال الطلب."
+                            refresh()
+                        }
+                    },
+                    onAddInvoice = { number: String, total: Double, paid: Double, status: String ->
+                        scope.launch {
+                            syncError = runCatching {
+                                repository.createInvoice(number, total, paid, status)
+                            }.exceptionOrNull()?.message
+                            refresh()
+                        }
+                    },
+                    onSaveProfile = { fullName: String, username: String, phone: String ->
+                        scope.launch {
+                            syncError = runCatching {
+                                repository.updateMyProfile(fullName, username, phone)
+                            }.exceptionOrNull()?.let { friendlyAuthError(it as? Exception ?: Exception(it.message)) }
+                            refresh()
+                        }
+                    },
+                    onChangePassword = { newPassword: String ->
+                        scope.launch {
+                            syncError = runCatching {
+                                repository.updatePassword(newPassword)
+                            }.exceptionOrNull()?.let { friendlyAuthError(it as? Exception ?: Exception(it.message)) }
                         }
                     },
                     onManageUsers = { showAdminUsers = true },
@@ -661,21 +739,26 @@ private fun PageColumn(modifier: Modifier = Modifier, content: @Composable Colum
 private fun Header(title: String, subtitle: String? = null) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.End
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
-            if (subtitle != null) {
-                Text(subtitle, color = Color(0xFF9C9DA4), fontSize = 11.sp)
-            }
-            Text(title, color = Cream, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-        }
-        Spacer(Modifier.width(10.dp))
         Image(
             painter = painterResource(R.drawable.logo),
             contentDescription = "شعار المكتب",
             modifier = Modifier.size(48.dp)
         )
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+            if (subtitle != null) {
+                Text(subtitle, color = Color(0xFF9C9DA4), fontSize = 11.sp, textAlign = TextAlign.Start)
+            }
+            Text(
+                title,
+                color = Cream,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Start
+            )
+        }
     }
 }
 
@@ -686,22 +769,19 @@ private fun HomeScreen(
     syncError: String?,
     onNavigate: (Tab) -> Unit
 ) {
-    val cases = if (data.connected) data.cases else demoCases
-    val hearings = if (data.connected) data.hearings else demoHearings
-    val documents = if (data.connected) data.documents else demoDocuments
+    val cases = data.cases
+    val hearings = data.hearings
+    val documents = data.documents
     val activeCases = cases.count { it.status != "closed" && it.status != "archived" }
+    val nextHearing = hearings.firstOrNull { it.status == "scheduled" } ?: hearings.firstOrNull()
 
     PageColumn {
         Header(
-            "مكتب المحامي الدكتور عبدالناصر النجار",
-            when {
-                loading -> "بوابة الموكل · جارٍ المزامنة"
-                data.connected -> "بوابة الموكل · متصل"
-                else -> "بوابة الموكل · وضع العرض التجريبي"
-            }
+            "مكتب المحامي د/عبدالناصر النجار",
+            "بوابة الموكل"
         )
 
-        ConnectionNote(loading = loading, connected = data.connected, error = syncError)
+        ConnectionNote(syncError)
 
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceLight),
@@ -717,16 +797,17 @@ private fun HomeScreen(
                     contentDescription = null,
                     modifier = Modifier.size(105.dp).alpha(0.92f)
                 )
-                Spacer(Modifier.width(8.dp))
+                Spacer(Modifier.width(12.dp))
                 Column(
                     modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.End
+                    horizontalAlignment = Alignment.Start
                 ) {
                     Text(
-                        "مساء الخير، ${firstName(data.profile)}",
+                        "مرحبًا، ${firstName(data.profile)}",
                         color = Gold,
                         fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Start
                     )
                     Text(
                         "ملفك القانوني\nفي مكان واحد",
@@ -734,15 +815,15 @@ private fun HomeScreen(
                         fontSize = 25.sp,
                         lineHeight = 32.sp,
                         fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.End
+                        textAlign = TextAlign.Start
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "تابع خطوتك القادمة بثقة واطّلع على مستجدات قضاياك.",
+                        "تابع خطوتك القادمة واطّلع على مستجدات قضاياك.",
                         color = Color(0xFFA8A9AF),
                         fontSize = 12.sp,
                         lineHeight = 19.sp,
-                        textAlign = TextAlign.End
+                        textAlign = TextAlign.Start
                     )
                 }
             }
@@ -770,85 +851,43 @@ private fun HomeScreen(
         }
 
         SectionTitle("أقرب جلسة", "عرض التقويم") { onNavigate(Tab.Calendar) }
-        NextHearingCard(hearing = hearings.firstOrNull()) { onNavigate(Tab.Calendar) }
-
-        SectionTitle("قضاياي", "عرض الكل") { onNavigate(Tab.Cases) }
-        cases.take(2).forEach { case ->
-            CaseRow(
-                title = case.title,
-                number = case.caseNumber,
-                status = statusLabel(case.status),
-                accent = if (case.status == "active") Gold else Mint
-            )
+        if (nextHearing == null) {
+            EmptyState("لا توجد جلسات مجدولة بعد.")
+        } else {
+            NextHearingCard(hearing = nextHearing) { onNavigate(Tab.Calendar) }
         }
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF17191E)),
-            shape = RoundedCornerShape(16.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF272930))
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End
-            ) {
-                Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
-                    Text(
-                        "بياناتك محفوظة بأمان",
-                        color = Color(0xFFD9D5CB),
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "نستخدم تشفيرًا وسياسات RLS لحماية ملفاتك ومستنداتك القانونية.",
-                        color = Color(0xFF7F8188),
-                        fontSize = 10.sp
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Text("⌾", color = Gold, fontSize = 22.sp)
+        SectionTitle("قضاياي", "عرض الكل") { onNavigate(Tab.Cases) }
+        if (cases.isEmpty()) {
+            EmptyState("لا توجد قضايا مضافة بعد.")
+        } else {
+            cases.take(2).forEach { case ->
+                CaseRow(
+                    title = case.title,
+                    number = case.caseNumber,
+                    status = statusLabel(case.status),
+                    accent = if (case.status == "active") Gold else Mint
+                )
             }
         }
     }
 }
 
 @Composable
-private fun ConnectionNote(loading: Boolean, connected: Boolean, error: String?) {
-    val color = when {
-        loading -> Gold
-        connected -> Mint
-        else -> Color(0xFFE0B15A)
-    }
-    val text = when {
-        loading -> "جارٍ تحميل بياناتك من Supabase..."
-        connected -> "متصل بقاعدة البيانات — يتم تحديث بياناتك تلقائيًا."
-        else -> "وضع العرض التجريبي — لم يتم العثور على الجداول بعد. نفّذ ملف SQL الخاص بـ Supabase لتفعيل المزامنة."
-    }
-
+private fun ConnectionNote(error: String?) {
+    if (error.isNullOrBlank()) return
     Card(
         colors = CardDefaults.cardColors(containerColor = Color(0xFF17191E)),
         shape = RoundedCornerShape(14.dp),
         border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF272930))
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
-        ) {
-            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Text(text, color = Color(0xFFD9D5CB), fontSize = 11.sp, textAlign = TextAlign.End)
-                if (!loading && !connected && !error.isNullOrBlank()) {
-                    Text(
-                        error.take(140),
-                        color = Color(0xFF7F8188),
-                        fontSize = 9.sp,
-                        textAlign = TextAlign.End
-                    )
-                }
-            }
-            Spacer(Modifier.width(8.dp))
-            Text("●", color = color, fontSize = 14.sp)
-        }
+        Text(
+            error.take(180),
+            color = Color(0xFFE0B15A),
+            fontSize = 11.sp,
+            textAlign = TextAlign.Start,
+            modifier = Modifier.fillMaxWidth().padding(12.dp)
+        )
     }
 }
 
@@ -856,9 +895,16 @@ private fun ConnectionNote(loading: Boolean, connected: Boolean, error: String?)
 private fun SectionTitle(title: String, action: String? = null, onAction: (() -> Unit)? = null) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
+        Text(
+            title,
+            color = Cream,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.weight(1f),
+            textAlign = TextAlign.Start
+        )
         if (action != null) {
             Text(
                 action,
@@ -867,10 +913,7 @@ private fun SectionTitle(title: String, action: String? = null, onAction: (() ->
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.clickable { onAction?.invoke() }
             )
-        } else {
-            Spacer(Modifier.width(1.dp))
         }
-        Text(title, color = Cream, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
     }
 }
 
@@ -898,19 +941,19 @@ private fun QuickAction(
         Column(
             modifier = Modifier.fillMaxSize().padding(12.dp),
             verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.End
+            horizontalAlignment = Alignment.Start
         ) {
             Text(icon, color = Gold, fontSize = 23.sp)
-            Text(label, color = Color(0xFFEAE6DD), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            Text(label, color = Color(0xFFEAE6DD), fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
         }
     }
 }
 
 @Composable
-private fun NextHearingCard(hearing: HearingRecord?, onClick: () -> Unit) {
-    val (day, month, time) = splitDate(hearing?.scheduledAt ?: "2026-12-13T10:30:00")
-    val title = hearing?.caseTitle ?: hearing?.purpose ?: "جلسة نظر — دعوى تجارية"
-    val place = hearing?.courtroom ?: "محكمة جنوب القاهرة"
+private fun NextHearingCard(hearing: HearingRecord, onClick: () -> Unit) {
+    val (day, month, time) = splitDate(hearing.scheduledAt)
+    val title = hearing.caseTitle ?: hearing.purpose ?: "جلسة"
+    val place = hearing.courtroom ?: "—"
 
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
@@ -919,30 +962,8 @@ private fun NextHearingCard(hearing: HearingRecord?, onClick: () -> Unit) {
     ) {
         Row(
             modifier = Modifier.padding(15.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("‹", color = Color(0xFF8F7131), fontSize = 26.sp)
-            Spacer(Modifier.width(8.dp))
-            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Text(
-                    title,
-                    color = Color(0xFF1C1B18),
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.ExtraBold
-                )
-                Text("$place · $time", color = Color(0xFF655331), fontSize = 11.sp)
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    if (hearing == null) "  بعد 8 أيام  " else "  جلسة قادمة  ",
-                    color = Color(0xFF72500B),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.background(Color(0xFFF1DCA8), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp)
-                )
-            }
-            Spacer(Modifier.width(13.dp))
             Column(
                 modifier = Modifier.size(58.dp, 67.dp)
                     .background(Color(0xFF17191E), RoundedCornerShape(14.dp)),
@@ -952,6 +973,13 @@ private fun NextHearingCard(hearing: HearingRecord?, onClick: () -> Unit) {
                 Text(day, color = Color(0xFFF8E6B8), fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
                 Text(month, color = Color(0xFFB7A878), fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
+            Spacer(Modifier.width(13.dp))
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                Text(title, color = Color(0xFF1C1B18), fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start)
+                Text("$place · $time", color = Color(0xFF655331), fontSize = 11.sp, textAlign = TextAlign.Start)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text("›", color = Color(0xFF8F7131), fontSize = 26.sp)
         }
     }
 }
@@ -965,36 +993,68 @@ private fun CaseRow(title: String, number: String, status: String, accent: Color
     ) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Column(horizontalAlignment = Alignment.Start) {
-                Text(status, color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                Text("‹", color = accent, fontSize = 22.sp)
+            Spacer(Modifier.width(4.dp).height(43.dp).background(accent, RoundedCornerShape(3.dp)))
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                Text(title, color = Cream, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+                Text("رقم الملف $number", color = Color(0xFF8E9097), fontSize = 11.sp, textAlign = TextAlign.Start)
             }
             Spacer(Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Text(title, color = Cream, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text("رقم الملف $number", color = Color(0xFF8E9097), fontSize = 11.sp)
-            }
-            Spacer(Modifier.width(10.dp))
-            Spacer(
-                Modifier.width(4.dp).height(43.dp)
-                    .background(accent, RoundedCornerShape(3.dp))
-            )
+            Text(status, color = accent, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
     }
 }
 
 @Composable
-private fun CasesScreen(cases: List<CaseRecord>) {
+private fun CasesScreen(
+    cases: List<CaseRecord>,
+    loading: Boolean,
+    canManage: Boolean,
+    onAddCase: (String, String, String, String) -> Unit
+) {
+    var showAdd by remember { mutableStateOf(false) }
+    var number by remember { mutableStateOf("") }
+    var title by remember { mutableStateOf("") }
+    var court by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("active") }
+
     PageColumn {
         Header("قضاياي", "سجل القضايا وحالتها")
-        SummaryBanner(cases.size.twoDigits(), "قضايا نشطة", "آخر تحديث اليوم")
+        SummaryBanner(cases.size.twoDigits(), "إجمالي القضايا", "حسب السجل الحالي")
 
-        if (cases.isEmpty()) {
-            EmptyState("لا توجد قضايا مسجلة حتى الآن. ستظهر قضاياك هنا بعد إضافتها من المكتب.")
+        if (canManage) {
+            Button(
+                onClick = { showAdd = !showAdd },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background),
+                shape = RoundedCornerShape(14.dp)
+            ) { Text(if (showAdd) "إغلاق" else "إضافة قضية جديدة", fontWeight = FontWeight.ExtraBold) }
         }
+
+        if (showAdd && canManage) {
+            InputCard {
+                AppField(number, { number = it }, "رقم القضية")
+                AppField(title, { title = it }, "عنوان القضية")
+                AppField(court, { court = it }, "المحكمة")
+                StatusChips(listOf("active" to "نشطة", "pending" to "قريبة", "closed" to "مغلقة"), status) { status = it }
+                Button(
+                    onClick = {
+                        if (number.isNotBlank() && title.isNotBlank()) {
+                            onAddCase(number, title, court, status)
+                            number = ""; title = ""; court = ""; status = "active"; showAdd = false
+                        }
+                    },
+                    enabled = number.isNotBlank() && title.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background),
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("حفظ القضية", fontWeight = FontWeight.Bold) }
+            }
+        }
+
+        if (!loading && cases.isEmpty()) EmptyState("لا توجد قضايا مضافة بعد.")
 
         cases.forEach { case ->
             CaseDetailCard(
@@ -1011,224 +1071,169 @@ private fun CasesScreen(cases: List<CaseRecord>) {
 
 @Composable
 private fun EmptyState(message: String) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Surface),
-        shape = RoundedCornerShape(16.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Border)
-    ) {
-        Text(
-            message,
-            color = Color(0xFF9A9CA3),
-            fontSize = 12.sp,
-            lineHeight = 19.sp,
-            textAlign = TextAlign.End,
-            modifier = Modifier.fillMaxWidth().padding(16.dp)
-        )
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Text(message, color = Color(0xFF9A9CA3), fontSize = 12.sp, lineHeight = 19.sp, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth().padding(16.dp))
     }
 }
 
 @Composable
 private fun SummaryBanner(value: String, title: String, subtitle: String) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = SurfaceLight),
-        shape = RoundedCornerShape(20.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Border)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
-        ) {
-            Column(horizontalAlignment = Alignment.End, modifier = Modifier.weight(1f)) {
-                Text(title, color = Cream, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-                Text(subtitle, color = Color(0xFF85878E), fontSize = 11.sp)
-            }
-            Spacer(Modifier.width(12.dp))
+    Card(colors = CardDefaults.cardColors(containerColor = SurfaceLight), shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(value, color = Gold, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(Modifier.width(12.dp))
+            Column(horizontalAlignment = Alignment.Start, modifier = Modifier.weight(1f)) {
+                Text(title, color = Cream, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start)
+                Text(subtitle, color = Color(0xFF85878E), fontSize = 11.sp, textAlign = TextAlign.Start)
+            }
         }
     }
 }
 
 @Composable
-private fun CaseDetailCard(
-    title: String,
-    number: String,
-    court: String,
-    status: String,
-    progress: Float,
-    accent: Color
-) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Surface),
-        shape = RoundedCornerShape(20.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Border)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            horizontalAlignment = Alignment.End
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(
-                    status,
-                    color = accent,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.background(accent.copy(alpha = 0.12f), RoundedCornerShape(10.dp))
-                        .padding(horizontal = 8.dp, vertical = 5.dp)
-                )
-                Text(title, color = Cream, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+private fun CaseDetailCard(title: String, number: String, court: String, status: String, progress: Float, accent: Color) {
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(20.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.Start) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text(title, color = Cream, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                Text(status, color = accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.background(accent.copy(alpha = 0.12f), RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 5.dp))
             }
             Spacer(Modifier.height(10.dp))
-            Text("رقم الملف: $number", color = Color(0xFF9A9CA3), fontSize = 12.sp)
-            Text(court, color = Color(0xFF777983), fontSize = 11.sp)
+            Text("رقم الملف: $number", color = Color(0xFF9A9CA3), fontSize = 12.sp, textAlign = TextAlign.Start)
+            Text(court, color = Color(0xFF777983), fontSize = 11.sp, textAlign = TextAlign.Start)
             Spacer(Modifier.height(14.dp))
-            LinearProgressIndicator(
-                progress = { progress },
-                modifier = Modifier.fillMaxWidth().height(5.dp),
-                color = accent,
-                trackColor = Color(0xFF34363D)
-            )
+            LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(5.dp), color = accent, trackColor = Color(0xFF34363D))
         }
     }
 }
 
 @Composable
-private fun CalendarScreen(hearings: List<HearingRecord>) {
+private fun CalendarScreen(
+    hearings: List<HearingRecord>,
+    cases: List<CaseRecord>,
+    canManage: Boolean,
+    onAddHearing: (String, String, String, String) -> Unit
+) {
+    var showAdd by remember { mutableStateOf(false) }
+    var selectedCaseId by remember(cases) { mutableStateOf(cases.firstOrNull()?.id.orEmpty()) }
+    var date by remember { mutableStateOf("") }
+    var time by remember { mutableStateOf("09:00") }
+    var room by remember { mutableStateOf("") }
+    var purpose by remember { mutableStateOf("") }
+
     PageColumn {
-        Header("التقويم القضائي", "ديسمبر 2026")
+        Header("التقويم القضائي", "الجلسات والمواعيد")
+        if (canManage) {
+            Button(
+                onClick = { showAdd = !showAdd },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background),
+                shape = RoundedCornerShape(14.dp),
+                enabled = cases.isNotEmpty()
+            ) { Text(if (cases.isEmpty()) "أضف قضية أولًا" else if (showAdd) "إغلاق" else "إضافة جلسة", fontWeight = FontWeight.ExtraBold) }
+        }
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = SurfaceLight),
-            shape = RoundedCornerShape(22.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Border)
-        ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    listOf("س", "ح", "ن", "ث", "ر", "خ", "ج").forEach {
-                        Text(it, color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
+        if (showAdd && canManage && cases.isNotEmpty()) {
+            InputCard {
+                Text("القضية", color = Color(0xFF9C9DA4), fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+                cases.forEach { c ->
+                    val selected = c.id == selectedCaseId
+                    Text(
+                        "${c.title} (${c.caseNumber})",
+                        color = if (selected) Background else Cream,
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier.fillMaxWidth().background(if (selected) Gold else Color(0xFF23252B), RoundedCornerShape(10.dp)).clickable { selectedCaseId = c.id }.padding(10.dp),
+                        textAlign = TextAlign.Start
+                    )
                 }
-                Spacer(Modifier.height(14.dp))
-                val days = listOf(
-                    "", "", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12",
-                    "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24",
-                    "25", "26", "27", "28", "29", "30", "31"
-                )
-                days.chunked(7).forEach { week ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                        week.forEach { day ->
-                            Box(
-                                modifier = Modifier.size(38.dp).then(
-                                    if (day == "13") Modifier.background(Gold, CircleShape) else Modifier
-                                ),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    day,
-                                    color = if (day == "13") Background else Cream,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (day == "13") FontWeight.ExtraBold else FontWeight.Normal
-                                )
-                            }
+                AppField(date, { date = it }, "التاريخ (YYYY-MM-DD)")
+                AppField(time, { time = it }, "الوقت (HH:MM)")
+                AppField(room, { room = it }, "القاعة / المكان")
+                AppField(purpose, { purpose = it }, "سبب الجلسة")
+                Button(
+                    onClick = {
+                        val iso = "${date.trim()}T${time.trim()}:00"
+                        if (selectedCaseId.isNotBlank() && date.isNotBlank()) {
+                            onAddHearing(selectedCaseId, iso, room, purpose)
+                            showAdd = false; date = ""; room = ""; purpose = ""
                         }
-                    }
-                }
+                    },
+                    enabled = selectedCaseId.isNotBlank() && date.isNotBlank() && time.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background),
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("حفظ الجلسة", fontWeight = FontWeight.Bold) }
             }
         }
 
-        SectionTitle("جلسات هذا الأسبوع")
-        if (hearings.isEmpty()) {
-            EmptyState("لا توجد جلسات قادمة حاليًا. سيظهر التقويم هنا عند جدولة جلسات جديدة.")
-        }
-        hearings.take(6).forEach { hearing ->
-            val (day, month, time) = splitDate(hearing.scheduledAt)
-            HearingItem(
-                day = day,
-                month = month,
-                title = hearing.caseTitle ?: hearing.purpose ?: "جلسة",
-                time = time
-            )
-        }
+        SectionTitle("الجلسات")
+        if (hearings.isEmpty()) EmptyState("لا توجد جلسات مضافة بعد.")
+        hearings.forEachIndexed { index, hearing -> HearingRow(hearing = hearing, accent = if (index % 2 == 0) Gold else Mint) }
     }
 }
 
 @Composable
-private fun HearingItem(day: String, month: String, title: String, time: String) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Surface),
-        shape = RoundedCornerShape(16.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Border)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(13.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
-        ) {
-            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Text(title, color = Cream, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(time, color = Color(0xFF91939A), fontSize = 11.sp)
-            }
+private fun HearingRow(hearing: HearingRecord, accent: Color) {
+    val (day, month, time) = splitDate(hearing.scheduledAt)
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(width = 6.dp, height = 56.dp).background(accent, RoundedCornerShape(3.dp)))
             Spacer(Modifier.width(12.dp))
-            Column(
-                modifier = Modifier.size(54.dp, 58.dp)
-                    .background(GoldSoft, RoundedCornerShape(12.dp)),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally
-            ) {
-                Text(day, color = Background, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-                Text(month, color = Color(0xFF655331), fontSize = 9.sp)
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                Text(hearing.caseTitle ?: hearing.purpose ?: "جلسة", color = Cream, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+                Text("${hearing.courtroom ?: "—"} · $time", color = Color(0xFF8F9198), fontSize = 11.sp, textAlign = TextAlign.Start)
+                Text(hearing.purpose ?: "", color = Color(0xFF777983), fontSize = 10.sp, textAlign = TextAlign.Start)
+            }
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(day, color = accent, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
+                Text(month, color = Color(0xFF8F9198), fontSize = 10.sp)
             }
         }
     }
 }
 
 @Composable
-private fun DocumentsScreen(documents: List<DocumentRecord>) {
+private fun DocumentsScreen(
+    documents: List<DocumentRecord>,
+    canManage: Boolean,
+    onAddDocument: (String, String) -> Unit
+) {
+    var showAdd by remember { mutableStateOf(false) }
+    var title by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("other") }
+
     PageColumn {
         Header("المستندات", "الأرشيف الإلكتروني")
-        SummaryBanner(documents.size.twoDigits(), "مستندات محفوظة", "وكالات وعقود ومذكرات")
-
-        SectionTitle("المستندات الأخيرة")
-        if (documents.isEmpty()) {
-            EmptyState("لا توجد مستندات محفوظة حتى الآن. سيظهر أرشيفك هنا بعد رفع المستندات.")
+        SummaryBanner(documents.size.twoDigits(), "مستند محفوظ", "حسب السجل الحالي")
+        if (canManage) {
+            Button(onClick = { showAdd = !showAdd }, modifier = Modifier.fillMaxWidth().height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background), shape = RoundedCornerShape(14.dp)) {
+                Text(if (showAdd) "إغلاق" else "إضافة مستند", fontWeight = FontWeight.ExtraBold)
+            }
         }
-        documents.forEach { document ->
-            DocumentItem(
-                title = document.title,
-                details = "${fileType(document.mimeType)} · ${formatSize(document.sizeBytes)}",
-                date = shortDate(document.createdAt)
-            )
+        if (showAdd && canManage) {
+            InputCard {
+                AppField(title, { title = it }, "عنوان المستند")
+                StatusChips(listOf("contract" to "عقد", "memo" to "مذكرة", "power_of_attorney" to "توكيل", "judgment" to "حكم", "other" to "أخرى"), category) { category = it }
+                Button(onClick = { if (title.isNotBlank()) { onAddDocument(title, category); title = ""; category = "other"; showAdd = false } }, enabled = title.isNotBlank(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background), shape = RoundedCornerShape(12.dp)) {
+                    Text("حفظ المستند", fontWeight = FontWeight.Bold)
+                }
+            }
         }
+        if (documents.isEmpty()) EmptyState("لا توجد مستندات مضافة بعد.")
+        documents.forEach { document -> DocumentRow(title = document.title, type = fileType(document.mimeType), size = formatSize(document.sizeBytes), date = shortDate(document.createdAt)) }
     }
 }
 
 @Composable
-private fun DocumentItem(title: String, details: String, date: String) {
-    Card(
-        colors = CardDefaults.cardColors(containerColor = Surface),
-        shape = RoundedCornerShape(16.dp),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Border)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.End
-        ) {
-            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                Text(title, color = Cream, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                Text(details, color = Color(0xFF85878E), fontSize = 11.sp)
-            }
-            Spacer(Modifier.width(12.dp))
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    "PDF",
-                    color = Gold,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.background(Gold.copy(alpha = 0.12f), RoundedCornerShape(8.dp))
-                        .padding(horizontal = 7.dp, vertical = 5.dp)
-                )
-                Text(date, color = Color(0xFF777983), fontSize = 9.sp)
+private fun DocumentRow(title: String, type: String, size: String, date: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(type, color = Gold, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.background(Gold.copy(alpha = 0.12f), RoundedCornerShape(8.dp)).padding(horizontal = 7.dp, vertical = 5.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                Text(title, color = Cream, fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+                Text("$size · $date", color = Color(0xFF8F9198), fontSize = 10.sp, textAlign = TextAlign.Start)
             }
         }
     }
@@ -1239,186 +1244,219 @@ private fun ProfileScreen(
     profile: Profile?,
     invoices: List<InvoiceRecord>,
     bookingMessage: String?,
-    onBookConsultation: (String) -> Unit,
+    onBookConsultation: (String, String, String) -> Unit,
+    onAddInvoice: (String, Double, Double, String) -> Unit,
+    onSaveProfile: (String, String, String) -> Unit,
+    onChangePassword: (String) -> Unit,
     onManageUsers: () -> Unit,
     onSignOut: () -> Unit
 ) {
     var consultationType by remember { mutableStateOf("حضورية") }
-    val displayName = profile?.fullName?.takeIf { it.isNotBlank() }
-        ?: profile?.username?.takeIf { it.isNotBlank() }
-        ?: "مستخدم البوابة"
-    val displayPhone = profile?.phone?.takeIf { it.isNotBlank() }
-        ?: profile?.username?.takeIf { it.isNotBlank() }
-        ?: "—"
+    var consultationSubject by remember { mutableStateOf("") }
+    var consultationDetails by remember { mutableStateOf("") }
+    var showInvoiceForm by remember { mutableStateOf(false) }
+    var invNumber by remember { mutableStateOf("") }
+    var invTotal by remember { mutableStateOf("") }
+    var invPaid by remember { mutableStateOf("") }
+    var invStatus by remember { mutableStateOf("unpaid") }
+
+    var showEdit by remember { mutableStateOf(false) }
+    var editName by remember(profile?.fullName) { mutableStateOf(profile?.fullName.orEmpty()) }
+    var editUsername by remember(profile?.username) { mutableStateOf(profile?.username.orEmpty()) }
+    var editPhone by remember(profile?.phone) { mutableStateOf(profile?.phone.orEmpty()) }
+    var newPassword by remember { mutableStateOf("") }
+    var localMsg by remember { mutableStateOf<String?>(null) }
+
+    val displayName = profile?.fullName?.takeIf { it.isNotBlank() } ?: profile?.username?.takeIf { it.isNotBlank() } ?: "مستخدم"
+    val displayPhone = profile?.phone?.takeIf { it.isNotBlank() } ?: profile?.username?.takeIf { it.isNotBlank() } ?: "—"
     val isAdmin = profile?.role == "admin"
-    val hasInvoices = invoices.isNotEmpty()
     val total = invoices.sumOf { it.total }
     val paid = invoices.sumOf { it.paid }
     val remaining = (total - paid).coerceAtLeast(0.0)
 
     PageColumn {
         Header("حسابي", "بيانات المستخدم والاستشارات")
-
-        Card(
-            colors = CardDefaults.cardColors(containerColor = SurfaceLight),
-            shape = RoundedCornerShape(22.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Border)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End
-            ) {
-                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Text(displayName, color = Cream, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold)
-                    Text(displayPhone, color = Color(0xFF999BA2), fontSize = 12.sp)
+        Card(colors = CardDefaults.cardColors(containerColor = SurfaceLight), shape = RoundedCornerShape(22.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+            Row(modifier = Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(modifier = Modifier.size(58.dp).background(Gold.copy(alpha = 0.16f), CircleShape), contentAlignment = Alignment.Center) {
+                    Text(displayName.firstOrNull()?.toString() ?: "م", color = Gold, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold)
                 }
                 Spacer(Modifier.width(12.dp))
-                Box(
-                    modifier = Modifier.size(58.dp)
-                        .background(Gold.copy(alpha = 0.16f), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        displayName.firstOrNull()?.toString() ?: "أ",
-                        color = Gold,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                    Text(displayName, color = Cream, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start)
+                    Text(displayPhone, color = Color(0xFF999BA2), fontSize = 12.sp, textAlign = TextAlign.Start)
                 }
             }
         }
 
         if (isAdmin) {
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(onClick = onManageUsers),
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF221E16)),
-                shape = RoundedCornerShape(18.dp),
-                border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = 0.55f))
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("‹", color = Gold, fontSize = 24.sp)
-                    Spacer(Modifier.weight(1f))
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(
-                            "إدارة المستخدمين",
-                            color = Gold,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            "اعتماد الحسابات الجديدة أو رفضها أو حذفها",
-                            color = Color(0xFFB3B4BA),
-                            fontSize = 10.sp
-                        )
-                    }
-                    Spacer(Modifier.width(10.dp))
+            Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onManageUsers), colors = CardDefaults.cardColors(containerColor = Color(0xFF221E16)), shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = 0.55f))) {
+                Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("⚙", color = Gold, fontSize = 22.sp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                        Text("إدارة المستخدمين", color = Gold, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
+                        Text("اعتماد الحسابات الجديدة أو رفضها أو حذفها", color = Color(0xFFB3B4BA), fontSize = 10.sp)
+                    }
+                    Text("›", color = Gold, fontSize = 24.sp)
+                }
+            }
+        }
+
+        Card(
+            modifier = Modifier.fillMaxWidth().clickable { showEdit = !showEdit },
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF17191E)),
+            shape = RoundedCornerShape(16.dp),
+            border = androidx.compose.foundation.BorderStroke(1.dp, Border)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (showEdit) "▾" else "‹", color = Gold, fontSize = 22.sp)
+                Spacer(Modifier.weight(1f))
+                Text("بياناتي", color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+
+        if (showEdit) {
+            InputCard {
+                AppField(editName, { editName = it }, "الاسم")
+                AppField(editUsername, { editUsername = it }, "اسم المستخدم")
+                AppField(editPhone, { editPhone = it }, "رقم الجوال", keyboardType = KeyboardType.Phone)
+                Button(
+                    onClick = {
+                        onSaveProfile(editName, editUsername, editPhone)
+                        localMsg = "تم حفظ البيانات."
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background),
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("حفظ البيانات", fontWeight = FontWeight.Bold) }
+
+                Spacer(Modifier.height(6.dp))
+                AppField(newPassword, { newPassword = it }, "كلمة المرور الجديدة", keyboardType = KeyboardType.Password)
+                Button(
+                    onClick = {
+                        if (newPassword.length >= 6) {
+                            onChangePassword(newPassword)
+                            newPassword = ""
+                            localMsg = "تم تحديث كلمة المرور."
+                        } else {
+                            localMsg = "كلمة المرور يجب أن تكون 6 أحرف على الأقل."
+                        }
+                    },
+                    enabled = newPassword.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2C33), contentColor = Gold),
+                    shape = RoundedCornerShape(12.dp)
+                ) { Text("تغيير كلمة المرور", fontWeight = FontWeight.Bold) }
+
+                if (localMsg != null) {
+                    Text(localMsg!!, color = Mint, fontSize = 11.sp, textAlign = TextAlign.Start, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
 
         SectionTitle("الملف المالي")
-        Card(
-            colors = CardDefaults.cardColors(containerColor = GoldSoft),
-            shape = RoundedCornerShape(18.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly
-            ) {
-                FinanceStat("المتبقي", if (hasInvoices) money(remaining) else "2,400")
-                FinanceStat("المدفوع", if (hasInvoices) money(paid) else "7,600")
-                FinanceStat("إجمالي الأتعاب", if (hasInvoices) money(total) else "10,000")
+        Card(colors = CardDefaults.cardColors(containerColor = GoldSoft), shape = RoundedCornerShape(18.dp)) {
+            Row(modifier = Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                FinanceStat("المتبقي", money(remaining))
+                FinanceStat("المدفوع", money(paid))
+                FinanceStat("إجمالي الأتعاب", money(total))
+            }
+        }
+
+        if (isAdmin) {
+            Button(onClick = { showInvoiceForm = !showInvoiceForm }, modifier = Modifier.fillMaxWidth().height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2A2C33), contentColor = Gold), shape = RoundedCornerShape(14.dp)) {
+                Text(if (showInvoiceForm) "إغلاق" else "إضافة فاتورة", fontWeight = FontWeight.Bold)
+            }
+            if (showInvoiceForm) {
+                InputCard {
+                    AppField(invNumber, { invNumber = it }, "رقم الفاتورة")
+                    AppField(invTotal, { invTotal = it }, "إجمالي المبلغ", keyboardType = KeyboardType.Number)
+                    AppField(invPaid, { invPaid = it }, "المبلغ المدفوع", keyboardType = KeyboardType.Number)
+                    StatusChips(listOf("unpaid" to "غير مدفوعة", "partial" to "جزئية", "paid" to "مدفوعة"), invStatus) { invStatus = it }
+                    Button(onClick = {
+                        val t = invTotal.toDoubleOrNull() ?: 0.0; val p = invPaid.toDoubleOrNull() ?: 0.0
+                        if (invNumber.isNotBlank()) { onAddInvoice(invNumber, t, p, invStatus); invNumber = ""; invTotal = ""; invPaid = ""; invStatus = "unpaid"; showInvoiceForm = false }
+                    }, enabled = invNumber.isNotBlank(), modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background), shape = RoundedCornerShape(12.dp)) {
+                        Text("حفظ الفاتورة", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+
+        if (invoices.isEmpty()) {
+            EmptyState("لا توجد فواتير بعد.")
+        }
+        invoices.forEach { inv ->
+            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+                Row(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                        Text("فاتورة ${inv.invoiceNumber}", color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Text("الإجمالي ${money(inv.total)} · المدفوع ${money(inv.paid)}", color = Color(0xFF9A9CA3), fontSize = 11.sp)
+                    }
+                    Text(statusLabel(inv.status), color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
 
         SectionTitle("حجز استشارة")
-        Text(
-            "اختر نوع الاستشارة",
-            color = Color(0xFFB3B4BA),
-            fontSize = 12.sp,
-            modifier = Modifier.fillMaxWidth()
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
+        Text("اختر نوع الاستشارة", color = Color(0xFFB3B4BA), fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("حضورية", "مرئية", "مكتوبة").forEach { type ->
                 val selected = consultationType == type
-                Text(
-                    type,
-                    color = if (selected) Background else Cream,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.weight(1f)
-                        .background(if (selected) Gold else Surface, RoundedCornerShape(12.dp))
-                        .border(1.dp, if (selected) Gold else Border, RoundedCornerShape(12.dp))
-                        .clickable { consultationType = type }
-                        .padding(vertical = 12.dp)
-                )
+                Text(type, color = if (selected) Background else Cream, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                    modifier = Modifier.weight(1f).background(if (selected) Gold else Surface, RoundedCornerShape(12.dp)).border(1.dp, if (selected) Gold else Border, RoundedCornerShape(12.dp)).clickable { consultationType = type }.padding(vertical = 12.dp))
             }
         }
-        Button(
-            onClick = { onBookConsultation(consultationType) },
-            modifier = Modifier.fillMaxWidth().height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background),
-            shape = RoundedCornerShape(14.dp)
-        ) {
-            Text("متابعة حجز الاستشارة", fontWeight = FontWeight.ExtraBold)
+        InputCard {
+            AppField(consultationSubject, { consultationSubject = it }, "موضوع الاستشارة")
+            AppField(consultationDetails, { consultationDetails = it }, "تفاصيل الاستشارة", singleLine = false)
+            Button(onClick = { onBookConsultation(consultationType, consultationSubject.ifBlank { "استشارة $consultationType" }, consultationDetails); consultationSubject = ""; consultationDetails = "" }, modifier = Modifier.fillMaxWidth().height(52.dp), colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background), shape = RoundedCornerShape(14.dp)) {
+                Text("إرسال طلب الاستشارة", fontWeight = FontWeight.ExtraBold)
+            }
         }
         if (bookingMessage != null) {
-            Text(
-                bookingMessage,
-                color = if (bookingMessage.contains("تم")) Mint else Color(0xFFE0B15A),
-                fontSize = 11.sp,
-                modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.End
-            )
+            Text(bookingMessage, color = if (bookingMessage.contains("تم")) Mint else Color(0xFFE0B15A), fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
         }
 
-        Card(
-            colors = CardDefaults.cardColors(containerColor = Color(0xFF17191E)),
-            shape = RoundedCornerShape(16.dp),
-            border = androidx.compose.foundation.BorderStroke(1.dp, Border)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(14.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
-                    Text(
-                        "بياناتي وحماية الحساب",
-                        color = Cream,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        "الجلسة آمنة عبر Supabase Auth",
-                        color = Color(0xFF85878E),
-                        fontSize = 10.sp
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Text("‹", color = Gold, fontSize = 24.sp)
-            }
-        }
-
-        OutlinedButton(
-            onClick = onSignOut,
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80)),
-            shape = RoundedCornerShape(14.dp)
-        ) {
+        OutlinedButton(onClick = onSignOut, modifier = Modifier.fillMaxWidth().height(48.dp), colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80)), shape = RoundedCornerShape(14.dp)) {
             Text("تسجيل الخروج", fontWeight = FontWeight.Bold)
         }
+    }
+}
+
+@Composable
+private fun InputCard(content: @Composable ColumnScope.() -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = SurfaceLight), shape = RoundedCornerShape(18.dp), border = androidx.compose.foundation.BorderStroke(1.dp, Border)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp), content = content)
+    }
+}
+
+@Composable
+private fun AppField(value: String, onValueChange: (String) -> Unit, label: String, keyboardType: KeyboardType = KeyboardType.Text, singleLine: Boolean = true) {
+    OutlinedTextField(
+        value = value, onValueChange = onValueChange, label = { Text(label) }, singleLine = singleLine, minLines = if (singleLine) 1 else 3,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboardType), modifier = Modifier.fillMaxWidth(),
+        colors = OutlinedTextFieldDefaults.colors(focusedTextColor = Cream, unfocusedTextColor = Cream, focusedBorderColor = Gold, unfocusedBorderColor = Border, focusedLabelColor = Gold, unfocusedLabelColor = Color(0xFF9C9DA4), cursorColor = Gold)
+    )
+}
+
+@Composable
+private fun StatusChips(options: List<Pair<String, String>>, selected: String, onSelect: (String) -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        options.forEach { (value, label) ->
+            val isSelected = value == selected
+            Text(label, color = if (isSelected) Background else Cream, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                modifier = Modifier.weight(1f).background(if (isSelected) Gold else Color(0xFF23252B), RoundedCornerShape(10.dp)).clickable { onSelect(value) }.padding(vertical = 10.dp))
+        }
+    }
+}
+
+@Composable
+private fun FinanceStat(title: String, amount: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(amount, color = Background, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+        Text(title, color = Color(0xFF655331), fontSize = 10.sp)
     }
 }
 
@@ -1755,18 +1793,10 @@ private fun friendlyAdminError(error: Throwable): String {
     }
 }
 
-@Composable
-private fun FinanceStat(title: String, amount: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(amount, color = Background, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-        Text(title, color = Color(0xFF655331), fontSize = 10.sp)
-    }
-}
-
 private fun firstName(profile: Profile?): String =
     profile?.fullName?.trim()?.split(" ")?.firstOrNull()?.ifBlank { null }
         ?: profile?.username?.takeIf { it.isNotBlank() }
-        ?: "عميلنا"
+        ?: "مستخدم"
 
 private fun consultationMode(type: String): String = when (type) {
     "حضورية" -> "in_person"
@@ -1776,11 +1806,20 @@ private fun consultationMode(type: String): String = when (type) {
 
 private fun statusLabel(status: String): String = when (status) {
     "active" -> "قيد المتابعة"
-    "pending" -> "جلسة قريبة"
+    "pending" -> "قيد الانتظار"
     "on_hold" -> "موقوفة"
     "closed" -> "مغلقة"
     "appealed" -> "استئناف"
     "archived" -> "مؤرشفة"
+    "unpaid" -> "غير مدفوعة"
+    "partial" -> "مدفوعة جزئيًا"
+    "paid" -> "مدفوعة"
+    "overdue" -> "متأخرة"
+    "cancelled" -> "ملغاة"
+    "scheduled" -> "مجدولة"
+    "completed" -> "مكتملة"
+    "requested" -> "مطلوبة"
+    "confirmed" -> "مؤكدة"
     else -> status
 }
 
@@ -1820,29 +1859,3 @@ private fun money(value: Double): String =
         maximumFractionDigits = 0
     }.format(value)
 
-private val demoCases = listOf(
-    CaseRecord("demo-1", "2026/184", "دعوى تجارية", "active", "محكمة جنوب القاهرة", 68, null),
-    CaseRecord("demo-2", "2026/097", "استئناف مدني", "pending", "محكمة الاستئناف", 45, null)
-)
-
-private val demoHearings = listOf(
-    HearingRecord(
-        "h1", null, "دعوى تجارية", "2026-12-13T10:30:00",
-        "محكمة جنوب القاهرة", "نظر الدعوى", "scheduled"
-    ),
-    HearingRecord(
-        "h2", null, "استئناف مدني", "2026-12-16T09:00:00",
-        "محكمة الاستئناف", "جلسة استئناف", "scheduled"
-    ),
-    HearingRecord(
-        "h3", null, "استشارة عقد", "2026-12-20T13:30:00",
-        "مكتب المحامي", "استشارة", "scheduled"
-    )
-)
-
-private val demoDocuments = listOf(
-    DocumentRecord("d1", "وكالة قضائية", "power_of_attorney", "application/pdf", 2_400_000, false, "2026-12-05"),
-    DocumentRecord("d2", "العقد التجاري", "contract", "application/pdf", 1_800_000, false, "2026-12-04"),
-    DocumentRecord("d3", "المذكرة التمهيدية", "memo", "application/pdf", 3_100_000, false, "2026-12-12"),
-    DocumentRecord("d4", "إشعار الجلسة", "notice", "application/pdf", 640_000, false, "2026-12-10")
-)

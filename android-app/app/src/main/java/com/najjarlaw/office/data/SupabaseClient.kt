@@ -65,6 +65,11 @@ class SupabaseClient(context: Context) {
         session = null
     }
 
+    fun clearSavedSession(keepInMemory: Boolean = false) {
+        prefs.edit().clear().apply()
+        if (!keepInMemory) session = null
+    }
+
     suspend fun signIn(identifier: String, password: String): SupabaseSession =
         withContext(Dispatchers.IO) {
             val trimmed = identifier.trim()
@@ -130,6 +135,16 @@ class SupabaseClient(context: Context) {
             )
         }
         clearSession()
+    }
+
+    suspend fun updatePassword(newPassword: String) = withContext(Dispatchers.IO) {
+        val payload = JSONObject().put("password", newPassword).toString()
+        request(
+            method = "PUT",
+            path = "/auth/v1/user",
+            body = payload,
+            authenticated = true
+        )
     }
 
     suspend fun select(table: String, query: String = "select=*"): JSONArray =

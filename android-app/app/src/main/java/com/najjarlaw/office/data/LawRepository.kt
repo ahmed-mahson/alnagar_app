@@ -87,6 +87,73 @@ class LawRepository(private val client: SupabaseClient) {
         return true
     }
 
+    suspend fun createCase(
+        caseNumber: String,
+        title: String,
+        court: String,
+        status: String
+    ): Boolean {
+        val userId = client.session?.userId ?: return false
+        val payload = JSONObject()
+            .put("case_number", caseNumber.trim())
+            .put("title", title.trim())
+            .put("court", court.trim().ifBlank { JSONObject.NULL })
+            .put("status", status)
+            .put("client_id", userId)
+            .put("created_by", userId)
+        client.insert("cases", payload)
+        return true
+    }
+
+    suspend fun createHearing(
+        caseId: String,
+        scheduledAt: String,
+        courtroom: String,
+        purpose: String
+    ): Boolean {
+        val payload = JSONObject()
+            .put("case_id", caseId)
+            .put("scheduled_at", scheduledAt)
+            .put("courtroom", courtroom.trim().ifBlank { JSONObject.NULL })
+            .put("purpose", purpose.trim().ifBlank { JSONObject.NULL })
+            .put("status", "scheduled")
+        client.insert("hearings", payload)
+        return true
+    }
+
+    suspend fun createDocument(
+        title: String,
+        category: String,
+        mimeType: String? = null
+    ): Boolean {
+        val userId = client.session?.userId ?: return false
+        val payload = JSONObject()
+            .put("owner_id", userId)
+            .put("title", title.trim())
+            .put("category", category)
+            .put("mime_type", mimeType?.ifBlank { null } ?: JSONObject.NULL)
+            .put("created_by", userId)
+        client.insert("documents", payload)
+        return true
+    }
+
+    suspend fun createInvoice(
+        invoiceNumber: String,
+        totalAmount: Double,
+        paidAmount: Double,
+        status: String
+    ): Boolean {
+        val userId = client.session?.userId ?: return false
+        val payload = JSONObject()
+            .put("invoice_number", invoiceNumber.trim())
+            .put("client_id", userId)
+            .put("total_amount", totalAmount)
+            .put("paid_amount", paidAmount)
+            .put("status", status)
+        client.insert("invoices", payload)
+        return true
+    }
+
     suspend fun archiveDocument(documentId: String, reason: String) {
         client.rpc(
             "archive_document",
@@ -117,6 +184,18 @@ class LawRepository(private val client: SupabaseClient) {
             "admin_delete_user",
             JSONObject().put("p_target", userId)
         )
+    }
+
+    suspend fun updateMyProfile(fullName: String, username: String, phone: String) {
+        val payload = JSONObject()
+        if (fullName.isNotBlank()) payload.put("p_full_name", fullName.trim())
+        if (username.isNotBlank()) payload.put("p_username", username.trim())
+        if (phone.isNotBlank()) payload.put("p_phone", phone.trim())
+        client.rpc("update_my_profile", payload)
+    }
+
+    suspend fun updatePassword(newPassword: String) {
+        client.updatePassword(newPassword)
     }
 
     private fun parseProfile(json: JSONObject) = Profile(
