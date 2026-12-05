@@ -318,6 +318,9 @@ private fun NajjarLawApp(
     var bookingMessage by remember { mutableStateOf<String?>(null) }
     val isWide = LocalConfiguration.current.screenWidthDp >= 600
     val scope = rememberCoroutineScope()
+    val displayCases = if (data.connected) data.cases else demoCases
+    val displayHearings = if (data.connected) data.hearings else demoHearings
+    val displayDocuments = if (data.connected) data.documents else demoDocuments
 
     LaunchedEffect(repository) {
         loading = true
@@ -365,9 +368,9 @@ private fun NajjarLawApp(
                     syncError = syncError,
                     onNavigate = { selectedTab = it }
                 )
-                Tab.Cases -> CasesScreen(cases = data.cases)
-                Tab.Calendar -> CalendarScreen(hearings = data.hearings)
-                Tab.Documents -> DocumentsScreen(documents = data.documents)
+                Tab.Cases -> CasesScreen(cases = displayCases)
+                Tab.Calendar -> CalendarScreen(hearings = displayHearings)
+                Tab.Documents -> DocumentsScreen(documents = displayDocuments)
                 Tab.Profile -> ProfileScreen(
                     profile = data.profile,
                     invoices = data.invoices,
@@ -458,9 +461,9 @@ private fun HomeScreen(
     syncError: String?,
     onNavigate: (Tab) -> Unit
 ) {
-    val cases = data.cases.ifEmpty { demoCases }
-    val hearings = data.hearings.ifEmpty { demoHearings }
-    val documents = data.documents.ifEmpty { demoDocuments }
+    val cases = if (data.connected) data.cases else demoCases
+    val hearings = if (data.connected) data.hearings else demoHearings
+    val documents = if (data.connected) data.documents else demoDocuments
     val activeCases = cases.count { it.status != "closed" && it.status != "archived" }
 
     PageColumn {
@@ -760,12 +763,15 @@ private fun CaseRow(title: String, number: String, status: String, accent: Color
 
 @Composable
 private fun CasesScreen(cases: List<CaseRecord>) {
-    val list = cases.ifEmpty { demoCases }
     PageColumn {
         Header("قضاياي", "سجل القضايا وحالتها")
-        SummaryBanner(list.size.twoDigits(), "قضايا نشطة", "آخر تحديث اليوم")
+        SummaryBanner(cases.size.twoDigits(), "قضايا نشطة", "آخر تحديث اليوم")
 
-        list.forEach { case ->
+        if (cases.isEmpty()) {
+            EmptyState("لا توجد قضايا مسجلة حتى الآن. ستظهر قضاياك هنا بعد إضافتها من المكتب.")
+        }
+
+        cases.forEach { case ->
             CaseDetailCard(
                 title = case.title,
                 number = case.caseNumber,
@@ -775,6 +781,24 @@ private fun CasesScreen(cases: List<CaseRecord>) {
                 accent = if (case.status == "active") Gold else Mint
             )
         }
+    }
+}
+
+@Composable
+private fun EmptyState(message: String) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = Surface),
+        shape = RoundedCornerShape(16.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Border)
+    ) {
+        Text(
+            message,
+            color = Color(0xFF9A9CA3),
+            fontSize = 12.sp,
+            lineHeight = 19.sp,
+            textAlign = TextAlign.End,
+            modifier = Modifier.fillMaxWidth().padding(16.dp)
+        )
     }
 }
 
@@ -845,7 +869,6 @@ private fun CaseDetailCard(
 
 @Composable
 private fun CalendarScreen(hearings: List<HearingRecord>) {
-    val list = hearings.ifEmpty { demoHearings }
     PageColumn {
         Header("التقويم القضائي", "ديسمبر 2026")
 
@@ -889,7 +912,10 @@ private fun CalendarScreen(hearings: List<HearingRecord>) {
         }
 
         SectionTitle("جلسات هذا الأسبوع")
-        list.take(6).forEach { hearing ->
+        if (hearings.isEmpty()) {
+            EmptyState("لا توجد جلسات قادمة حاليًا. سيظهر التقويم هنا عند جدولة جلسات جديدة.")
+        }
+        hearings.take(6).forEach { hearing ->
             val (day, month, time) = splitDate(hearing.scheduledAt)
             HearingItem(
                 day = day,
@@ -933,13 +959,15 @@ private fun HearingItem(day: String, month: String, title: String, time: String)
 
 @Composable
 private fun DocumentsScreen(documents: List<DocumentRecord>) {
-    val list = documents.ifEmpty { demoDocuments }
     PageColumn {
         Header("المستندات", "الأرشيف الإلكتروني")
-        SummaryBanner(list.size.twoDigits(), "مستندات محفوظة", "وكالات وعقود ومذكرات")
+        SummaryBanner(documents.size.twoDigits(), "مستندات محفوظة", "وكالات وعقود ومذكرات")
 
         SectionTitle("المستندات الأخيرة")
-        list.forEach { document ->
+        if (documents.isEmpty()) {
+            EmptyState("لا توجد مستندات محفوظة حتى الآن. سيظهر أرشيفك هنا بعد رفع المستندات.")
+        }
+        documents.forEach { document ->
             DocumentItem(
                 title = document.title,
                 details = "${fileType(document.mimeType)} · ${formatSize(document.sizeBytes)}",
