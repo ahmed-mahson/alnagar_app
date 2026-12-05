@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     يطبّق مخطط Najjarlaw على Supabase عبر Management API (بدون psql).
 

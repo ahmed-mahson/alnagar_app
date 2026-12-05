@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     يطبّق مخطط قاعدة بيانات Najjarlaw على مشروع Supabase.
 
