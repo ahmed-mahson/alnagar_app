@@ -88,6 +88,10 @@ adb install -r "E:\Najjarlaw-app\dist\Najjarlaw-1.0-debug.apk"
 
 المشروع: `https://tkppgneehnkxtbofonhd.supabase.co`
 
+> **الحالة: المخطط مطبَّق ومُتحقَّق منه بالفعل** على المشروع الحقيقي
+> (13 جدولًا + bucket `documents` + RLS). قاعدة البيانات فارغة وجاهزة للاستخدام.
+> الخطوات 1 و2 مطلوبة فقط عند إعادة إنشاء المشروع من الصفر.
+
 1. افتح **Supabase Dashboard → SQL Editor**.
 2. الصق كامل محتوى `supabase/migrations/20261205000000_init.sql` واضغط **Run**.
 3. من **Authentication → Providers** تأكد من تفعيل **Email**.
