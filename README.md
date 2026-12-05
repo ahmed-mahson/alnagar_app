@@ -108,6 +108,12 @@ where email = 'you@example.com';
 .\supabase\scripts\apply-supabase.ps1 -DatabaseUrl "postgresql://postgres:PASSWORD@db.tkppgneehnkxtbofonhd.supabase.co:5432/postgres"
 ```
 
+أو عبر Management API باستخدام Personal Access Token:
+
+```powershell
+.\supabase\scripts\apply-supabase-api.ps1 -AccessToken "sbp_xxxxxxxxxxxxxxxxx"
+```
+
 ### ما الذي ينشئه المخطط؟
 
 - **المستخدمون:** `profiles` مرتبط بـ `auth.users` مع trigger إنشاء تلقائي، وصلاحيات `client / lawyer / assistant / admin`.

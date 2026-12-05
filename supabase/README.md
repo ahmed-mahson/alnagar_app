@@ -17,6 +17,15 @@
 3. الصق المحتوى في المحرر واضغط **Run**.
 4. تحقق من ظهور رسالة `Success. No rows returned`.
 
+## طريقة التطبيق عبر Management API (بدون psql)
+
+يتطلب **Personal Access Token** من
+<https://supabase.com/dashboard/account/tokens>:
+
+```powershell
+.\scripts\apply-supabase-api.ps1 -AccessToken "sbp_xxxxxxxxxxxxxxxxx"
+```
+
 ## طريقة التطبيق عبر psql
 
 يتطلب `psql` مثبتًا، ورابط اتصال قاعدة البيانات (Project Settings → Database):
