@@ -333,6 +333,15 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
+-- Backfill profiles for users created before this migration was applied.
+insert into public.profiles (id, full_name, email)
+select
+  u.id,
+  coalesce(u.raw_user_meta_data ->> 'full_name', ''),
+  u.email
+from auth.users u
+on conflict (id) do nothing;
+
 -- ------------------------------------------------------------
 -- Archive / restore functions
 -- ------------------------------------------------------------
