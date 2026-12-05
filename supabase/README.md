@@ -3,24 +3,28 @@
 المشروع: `tkppgneehnkxtbofonhd`
 الرابط: <https://tkppgneehnkxtbofonhd.supabase.co>
 
-> **الحالة:** المخطط مطبَّق ومُتحقَّق منه على هذا المشروع (13 جدولًا + bucket `documents` + RLS)،
-> وقاعدة البيانات فارغة وجاهزة. أعد التطبيق فقط إذا أنشأت مشروعًا جديدًا.
+> **الحالة:** الترحيلان مطبَّقان ومُتحقَّق منهما على هذا المشروع (13 جدولًا + bucket `documents` + RLS
+> + نظام اعتماد الحسابات)، وقاعدة البيانات نظيفة ولا تحتوي سوى حساب مسؤول النظام.
+> أعد التطبيق فقط إذا أنشأت مشروعًا جديدًا، **بنفس الترتيب**.
 
 ## الملفات
 
 | الملف | الوصف |
 | --- | --- |
 | `migrations/20261205000000_init.sql` | المخطط الكامل: الجداول، العلاقات، الفهارس، الدوال، RLS، bucket المستندات |
+| `migrations/20261206000000_username_phone_admin.sql` | الحسابات بالاسم/الجوال، حالة الاعتماد، دوال الإدارة، وسياسات RLS الواعية بالاعتماد |
 | `scripts/apply-supabase.ps1` | تطبيق المخطط من PowerShell عبر `psql` |
 | `scripts/apply-supabase-api.ps1` | تطبيق المخطط عبر Management API باستخدام Personal Access Token |
-| `scripts/apply_supabase.py` | تطبيق المخطط عبر Python و`pg8000` باستخدام كلمة مرور قاعدة البيانات |
+| `scripts/apply_supabase.py` | تطبيق المخطط عبر Python و`pg8000` باستخدام كلمة مرور قاعدة البيانات (يدعم `--file`) |
 
 ## طريقة التطبيق (الأسهل)
 
 1. افتح **Supabase Dashboard → SQL Editor → New query**.
-2. افتح الملف `migrations/20261205000000_init.sql` وانسخ كامل محتواه.
-3. الصق المحتوى في المحرر واضغط **Run**.
-4. تحقق من ظهور رسالة `Success. No rows returned`.
+2. افتح الملف `migrations/20261205000000_init.sql` وانسخ كامل محتواه، ثم اضغط **Run**.
+3. افتح الملف `migrations/20261206000000_username_phone_admin.sql` وانسخ كامل محتواه، ثم اضغط **Run**.
+4. تحقق من ظهور رسالة `Success. No rows returned` في المرتين.
+
+> يجب تطبيق ملف الحسابات **بعد** المخطط الأساسي؛ فهو يضيف أعمدة ودوالًا تعتمد على `public.profiles`.
 
 ## طريقة التطبيق عبر Management API (بدون psql)
 
@@ -38,7 +42,8 @@
 ```powershell
 python -m pip install pg8000
 $env:SUPABASE_DB_PASSWORD = "كلمة-مرور-قاعدة-البيانات"
-python .\scripts\apply_supabase.py
+python .\scripts\apply_supabase.py --file .\migrations\20261205000000_init.sql
+python .\scripts\apply_supabase.py --file .\migrations\20261206000000_username_phone_admin.sql
 ```
 
 ## طريقة التطبيق عبر psql
@@ -83,19 +88,35 @@ document_versions, documents, hearings, invoices, notifications, payments, profi
 
 ## إعدادات المصادقة
 
-- **Authentication → Providers → Email:** مفعّل.
-- **Confirm email:** يمكن تعطيله أثناء التجربة لتسجيل الدخول مباشرة بعد إنشاء الحساب.
-- **Site URL / Redirect URLs:** غير مطلوبة حاليًا لأن التطبيق يستخدم تسجيل دخول مباشر.
+- **Authentication → Providers → Email:** مفعّل (يُستخدم داخليًا فقط).
+- **Confirm email:** غير مطلوب؛ التطبيق ينشئ بريدًا داخليًا `u_<uuid>@najjarlaw.app`
+  ويؤكده تلقائيًا، ولا يرى المستخدم بريدًا إلكترونيًا إطلاقًا.
+- **تسجيل الدخول:** بالاسم أو رقم الجوال. يُستدعى `resolve_login` لتحويل المدخل إلى
+  البريد الداخلي ثم يتم تسجيل الدخول بكلمة المرور.
+- **Site URL / Redirect URLs:** غير مطلوبة لأن التطبيق يستخدم تسجيل دخول مباشر.
 - لا تستخدم **Service Role / Secret key** داخل التطبيق مطلقًا.
+
+## اعتماد الحسابات
+
+1. يسجّل المستخدم بالاسم ورقم الجوال وكلمة المرور من التطبيق.
+2. تُنشأ `profiles.status = 'pending'`، فلا يستطيع المستخدم قراءة أو كتابة بيانات البوابة.
+3. يدخل مسؤول النظام (اسم المستخدم `admin`) إلى **حسابي → إدارة المستخدمين**.
+4. يمكنه **اعتماد** الحساب أو **رفضه** أو **حذفه**:
+   - الاعتماد يغيّر الحالة إلى `approved` فتفتح له سياسات RLS.
+   - الرفض يغيّر الحالة إلى `rejected` فيبقى محجوبًا.
+   - الحذف متاح فقط للحسابات التي لا تملك قضايا أو مستندات أو فواتير.
+5. الدوال الإدارية محمية بـ `is_admin()`، ولا يمكن للمستخدم تعديل حالته أو دوره.
+
+> غيّر كلمة مرور المسؤول الافتراضية فورًا، ولا تضعها في المستودع.
 
 ## صلاحيات الموظفين
 
-كل حساب جديد يُنشأ بدور `client`. لترقية حساب إلى محامٍ أو مدير نفّذ في SQL Editor:
+كل حساب جديد يُنشأ بدور `client` وحالة `pending`. لترقية حساب إلى محامٍ أو مدير نفّذ في SQL Editor:
 
 ```sql
 update public.profiles
-set role = 'admin'          -- أو 'lawyer' / 'assistant'
-where email = 'you@example.com';
+set role = 'admin', status = 'approved'   -- أو 'lawyer' / 'assistant'
+where lower(username) = lower('username');
 ```
 
 ## الأرشفة
@@ -110,4 +131,4 @@ where email = 'you@example.com';
 - RLS مفعّل على كل الجداول.
 - العميل يرى فقط ملفه وقضاياه وجلساته ومستنداته وفواتيره.
 - الموظفون يرون كل البيانات.
-- لا يمكن للعميل تعديل حقل `role` أو `id` في `profiles`.
+- لا يمكن للعميل تعديل حقل `role` أو `status` أو `decided_by` أو `id` في `profiles`.

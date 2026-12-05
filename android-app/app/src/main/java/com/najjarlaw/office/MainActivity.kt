@@ -30,6 +30,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -58,6 +60,37 @@ private val Border = Color(0xFF2D3038)
 private val Cream = Color(0xFFF5F0E6)
 private val Mint = Color(0xFF79B9A4)
 
+// Cairo is the app-wide typeface. The family ships 600/700/800; normal and
+// medium weights intentionally map to Cairo 600 so body text stays legible.
+private val CairoFamily = FontFamily(
+    Font(R.font.cairo_600, FontWeight.Normal),
+    Font(R.font.cairo_600, FontWeight.Medium),
+    Font(R.font.cairo_600, FontWeight.SemiBold),
+    Font(R.font.cairo_700, FontWeight.Bold),
+    Font(R.font.cairo_800, FontWeight.ExtraBold),
+    Font(R.font.cairo_800, FontWeight.Black)
+)
+
+private val AppTypography: Typography = with(Typography()) {
+    Typography(
+        displayLarge = displayLarge.copy(fontFamily = CairoFamily),
+        displayMedium = displayMedium.copy(fontFamily = CairoFamily),
+        displaySmall = displaySmall.copy(fontFamily = CairoFamily),
+        headlineLarge = headlineLarge.copy(fontFamily = CairoFamily),
+        headlineMedium = headlineMedium.copy(fontFamily = CairoFamily),
+        headlineSmall = headlineSmall.copy(fontFamily = CairoFamily),
+        titleLarge = titleLarge.copy(fontFamily = CairoFamily),
+        titleMedium = titleMedium.copy(fontFamily = CairoFamily),
+        titleSmall = titleSmall.copy(fontFamily = CairoFamily),
+        bodyLarge = bodyLarge.copy(fontFamily = CairoFamily),
+        bodyMedium = bodyMedium.copy(fontFamily = CairoFamily),
+        bodySmall = bodySmall.copy(fontFamily = CairoFamily),
+        labelLarge = labelLarge.copy(fontFamily = CairoFamily),
+        labelMedium = labelMedium.copy(fontFamily = CairoFamily),
+        labelSmall = labelSmall.copy(fontFamily = CairoFamily)
+    )
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,7 +115,8 @@ private fun NajjarLawRoot() {
             surface = Surface,
             onBackground = Cream,
             onSurface = Cream
-        )
+        ),
+        typography = AppTypography
     ) {
         if (session == null) {
             AuthScreen(
@@ -90,9 +124,9 @@ private fun NajjarLawRoot() {
                 onAuthenticated = { session = it }
             )
         } else {
-            NajjarLawApp(
+            AccountGate(
                 repository = repository,
-                userEmail = session?.email.orEmpty(),
+                session = session!!,
                 onSignOut = {
                     scope.launch {
                         client.signOut()
@@ -106,13 +140,21 @@ private fun NajjarLawRoot() {
 
 @Composable
 private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession) -> Unit) {
-    var email by remember { mutableStateOf("") }
+    var identifier by remember { mutableStateOf("") }
+    var username by remember { mutableStateOf("") }
+    var phone by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
-    var fullName by remember { mutableStateOf("") }
     var isSignUp by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    val canSubmit = !loading && password.length >= 6 && (if (isSignUp) {
+        username.trim().length >= 3 && phone.trim().length >= 7
+    } else {
+        identifier.trim().isNotEmpty()
+    })
 
     Box(
         modifier = Modifier.fillMaxSize().background(Background),
@@ -159,19 +201,26 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
 
             if (isSignUp) {
                 AuthField(
-                    value = fullName,
-                    onValueChange = { fullName = it },
-                    label = "الاسم الكامل",
+                    value = username,
+                    onValueChange = { username = it },
+                    label = "اسم المستخدم",
                     keyboardType = KeyboardType.Text
                 )
                 Spacer(Modifier.height(10.dp))
+                AuthField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = "رقم الجوال",
+                    keyboardType = KeyboardType.Phone
+                )
+            } else {
+                AuthField(
+                    value = identifier,
+                    onValueChange = { identifier = it },
+                    label = "اسم المستخدم أو رقم الجوال",
+                    keyboardType = KeyboardType.Text
+                )
             }
-            AuthField(
-                value = email,
-                onValueChange = { email = it },
-                label = "البريد الإلكتروني",
-                keyboardType = KeyboardType.Email
-            )
             Spacer(Modifier.height(10.dp))
             AuthField(
                 value = password,
@@ -191,6 +240,17 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                     textAlign = TextAlign.End
                 )
             }
+            if (notice != null) {
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    notice!!,
+                    color = Mint,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.End
+                )
+            }
 
             Spacer(Modifier.height(18.dp))
             Button(
@@ -198,16 +258,16 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                     scope.launch {
                         loading = true
                         error = null
+                        notice = null
                         try {
                             if (isSignUp) {
-                                val created = client.signUp(email.trim(), password, fullName.trim())
-                                if (created != null) {
-                                    onAuthenticated(created)
-                                } else {
-                                    error = "تم إنشاء الحساب. راجع بريدك الإلكتروني لتأكيد الحساب ثم سجّل الدخول."
-                                }
+                                client.register(username, phone, password)
+                                identifier = username.trim()
+                                password = ""
+                                isSignUp = false
+                                notice = "تم إنشاء الحساب. حسابك الآن بانتظار اعتماد مسؤول النظام، وبعدها يمكنك تسجيل الدخول."
                             } else {
-                                onAuthenticated(client.signIn(email.trim(), password))
+                                onAuthenticated(client.signIn(identifier.trim(), password))
                             }
                         } catch (e: Exception) {
                             error = friendlyAuthError(e)
@@ -216,7 +276,7 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                         }
                     }
                 },
-                enabled = !loading && email.isNotBlank() && password.length >= 6,
+                enabled = canSubmit,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background),
                 shape = RoundedCornerShape(14.dp)
@@ -237,6 +297,7 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
             TextButton(onClick = {
                 isSignUp = !isSignUp
                 error = null
+                notice = null
             }) {
                 Text(
                     if (isSignUp) "لدي حساب بالفعل" else "إنشاء حساب جديد",
@@ -245,11 +306,152 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                 )
             }
             Text(
-                "بياناتك محمية بسياسات وصول Supabase (RLS).",
+                if (isSignUp) {
+                    "تُراجع الحسابات الجديدة من مسؤول النظام قبل التفعيل."
+                } else {
+                    "بياناتك محمية بسياسات وصول Supabase (RLS)."
+                },
                 color = Color(0xFF85878E),
                 fontSize = 10.sp,
                 textAlign = TextAlign.Center
             )
+        }
+    }
+}
+
+private enum class AccountState { Loading, Approved, Pending, Rejected, Failed }
+
+@Composable
+private fun AccountGate(
+    repository: LawRepository,
+    session: SupabaseSession,
+    onSignOut: () -> Unit
+) {
+    var state by remember(session.userId) { mutableStateOf(AccountState.Loading) }
+    var error by remember(session.userId) { mutableStateOf<String?>(null) }
+    var reloadKey by remember(session.userId) { mutableStateOf(0) }
+
+    LaunchedEffect(session.userId, reloadKey) {
+        state = AccountState.Loading
+        error = null
+        runCatching { repository.loadProfile() }
+            .onSuccess { profile ->
+                state = when (profile?.status) {
+                    "approved" -> AccountState.Approved
+                    "rejected" -> AccountState.Rejected
+                    else -> AccountState.Pending
+                }
+            }
+            .onFailure {
+                error = it.message
+                state = AccountState.Failed
+            }
+    }
+
+    when (state) {
+        AccountState.Loading -> Box(
+            modifier = Modifier.fillMaxSize().background(Background),
+            contentAlignment = Alignment.Center
+        ) {
+            CircularProgressIndicator(color = Gold)
+        }
+        AccountState.Approved -> NajjarLawApp(repository = repository, onSignOut = onSignOut)
+        AccountState.Pending -> AccountStatusScreen(
+            title = "حسابك قيد المراجعة",
+            message = "تم إنشاء حسابك بنجاح، وهو الآن بانتظار اعتماد مسؤول النظام. يمكنك الدخول إلى البوابة مباشرة بعد الموافقة.",
+            symbol = "⏳",
+            accent = Gold,
+            onSignOut = onSignOut,
+            onRetry = { reloadKey++ }
+        )
+        AccountState.Rejected -> AccountStatusScreen(
+            title = "تم رفض الحساب",
+            message = "لم يتم اعتماد حسابك من مسؤول النظام. يرجى التواصل مع مكتب المحامي للاستفسار.",
+            symbol = "✕",
+            accent = Color(0xFFFF8A80),
+            onSignOut = onSignOut
+        )
+        AccountState.Failed -> AccountStatusScreen(
+            title = "تعذر التحقق من الحساب",
+            message = error ?: "تعذر الاتصال بالخادم. تحقق من اتصالك بالإنترنت ثم أعد المحاولة.",
+            symbol = "!",
+            accent = Color(0xFFE0B15A),
+            onSignOut = onSignOut,
+            onRetry = { reloadKey++ }
+        )
+    }
+}
+
+@Composable
+private fun AccountStatusScreen(
+    title: String,
+    message: String,
+    symbol: String,
+    accent: Color,
+    onSignOut: () -> Unit,
+    onRetry: (() -> Unit)? = null
+) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(Background),
+        contentAlignment = Alignment.Center
+    ) {
+        Image(
+            painter = painterResource(R.drawable.logo),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.size(340.dp).alpha(0.04f)
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 30.dp, vertical = 40.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Box(
+                modifier = Modifier.size(84.dp)
+                    .background(accent.copy(alpha = 0.14f), CircleShape)
+                    .border(1.dp, accent.copy(alpha = 0.45f), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(symbol, color = accent, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold)
+            }
+            Spacer(Modifier.height(20.dp))
+            Text(
+                title,
+                color = Cream,
+                fontSize = 21.sp,
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(10.dp))
+            Text(
+                message,
+                color = Color(0xFFA8A9AF),
+                fontSize = 13.sp,
+                lineHeight = 21.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(26.dp))
+            if (onRetry != null) {
+                Button(
+                    onClick = onRetry,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("تحديث الحالة", fontWeight = FontWeight.ExtraBold)
+                }
+                Spacer(Modifier.height(10.dp))
+            }
+            OutlinedButton(
+                onClick = onSignOut,
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80)),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("تسجيل الخروج", fontWeight = FontWeight.Bold)
+            }
         }
     }
 }
@@ -285,14 +487,28 @@ private fun AuthField(
 private fun friendlyAuthError(error: Exception): String {
     val message = error.message.orEmpty()
     return when {
+        message.contains("IDENTIFIER_NOT_FOUND") ->
+            "لا يوجد حساب بهذا اسم المستخدم أو رقم الجوال."
+        message.contains("USERNAME_TAKEN") ->
+            "اسم المستخدم مستخدم بالفعل."
+        message.contains("PHONE_TAKEN") ->
+            "رقم الجوال مسجّل بالفعل."
+        message.contains("IDENTIFIER_TAKEN") ->
+            "اسم المستخدم أو رقم الجوال مسجّل مسبقًا."
+        message.contains("USERNAME_NUMERIC") ->
+            "لا يمكن أن يكون اسم المستخدم أرقامًا فقط."
+        message.contains("USERNAME_INVALID") ->
+            "اسم المستخدم يجب أن يكون بين 3 و40 حرفًا."
+        message.contains("PHONE_INVALID") ->
+            "رقم الجوال غير صالح."
+        message.contains("PASSWORD_TOO_SHORT") ->
+            "كلمة المرور يجب أن تكون 6 أحرف على الأقل."
         message.contains("Invalid login credentials", ignoreCase = true) ->
-            "بيانات الدخول غير صحيحة."
+            "اسم المستخدم أو كلمة المرور غير صحيحة."
         message.contains("already registered", ignoreCase = true) ->
-            "هذا البريد الإلكتروني مسجّل مسبقًا."
+            "هذا الحساب مسجّل مسبقًا."
         message.contains("Password should be", ignoreCase = true) ->
             "كلمة المرور ضعيفة (6 أحرف على الأقل)."
-        message.contains("Email not confirmed", ignoreCase = true) ->
-            "فعّل بريدك الإلكتروني أولًا ثم سجّل الدخول."
         else -> message.ifBlank { "تعذر الاتصال بالخادم." }
     }
 }
@@ -308,9 +524,18 @@ private enum class Tab(val title: String, val icon: ImageVector) {
 @Composable
 private fun NajjarLawApp(
     repository: LawRepository,
-    userEmail: String,
     onSignOut: () -> Unit
 ) {
+    var showAdminUsers by remember { mutableStateOf(false) }
+
+    if (showAdminUsers) {
+        AdminUsersScreen(
+            repository = repository,
+            onBack = { showAdminUsers = false }
+        )
+        return
+    }
+
     var selectedTab by remember { mutableStateOf(Tab.Home) }
     var data by remember { mutableStateOf(PortalData.Empty) }
     var loading by remember { mutableStateOf(true) }
@@ -374,7 +599,6 @@ private fun NajjarLawApp(
                 Tab.Profile -> ProfileScreen(
                     profile = data.profile,
                     invoices = data.invoices,
-                    email = userEmail,
                     bookingMessage = bookingMessage,
                     onBookConsultation = { type ->
                         scope.launch {
@@ -392,6 +616,7 @@ private fun NajjarLawApp(
                             }
                         }
                     },
+                    onManageUsers = { showAdminUsers = true },
                     onSignOut = onSignOut
                 )
             }
@@ -1013,21 +1238,26 @@ private fun DocumentItem(title: String, details: String, date: String) {
 private fun ProfileScreen(
     profile: Profile?,
     invoices: List<InvoiceRecord>,
-    email: String,
     bookingMessage: String?,
     onBookConsultation: (String) -> Unit,
+    onManageUsers: () -> Unit,
     onSignOut: () -> Unit
 ) {
     var consultationType by remember { mutableStateOf("حضورية") }
-    val displayName = profile?.fullName?.takeIf { it.isNotBlank() } ?: "أحمد محمد علي"
-    val displayPhone = profile?.phone ?: email.ifBlank { "771 234 567" }
+    val displayName = profile?.fullName?.takeIf { it.isNotBlank() }
+        ?: profile?.username?.takeIf { it.isNotBlank() }
+        ?: "مستخدم البوابة"
+    val displayPhone = profile?.phone?.takeIf { it.isNotBlank() }
+        ?: profile?.username?.takeIf { it.isNotBlank() }
+        ?: "—"
+    val isAdmin = profile?.role == "admin"
     val hasInvoices = invoices.isNotEmpty()
     val total = invoices.sumOf { it.total }
     val paid = invoices.sumOf { it.paid }
     val remaining = (total - paid).coerceAtLeast(0.0)
 
     PageColumn {
-        Header("حسابي", "بيانات الموكل والاستشارات")
+        Header("حسابي", "بيانات المستخدم والاستشارات")
 
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceLight),
@@ -1055,6 +1285,40 @@ private fun ProfileScreen(
                         fontSize = 24.sp,
                         fontWeight = FontWeight.ExtraBold
                     )
+                }
+            }
+        }
+
+        if (isAdmin) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onManageUsers),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF221E16)),
+                shape = RoundedCornerShape(18.dp),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Gold.copy(alpha = 0.55f))
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("‹", color = Gold, fontSize = 24.sp)
+                    Spacer(Modifier.weight(1f))
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            "إدارة المستخدمين",
+                            color = Gold,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            "اعتماد الحسابات الجديدة أو رفضها أو حذفها",
+                            color = Color(0xFFB3B4BA),
+                            fontSize = 10.sp
+                        )
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Text("⚙", color = Gold, fontSize = 22.sp)
                 }
             }
         }
@@ -1159,6 +1423,339 @@ private fun ProfileScreen(
 }
 
 @Composable
+private fun AdminUsersScreen(
+    repository: LawRepository,
+    onBack: () -> Unit
+) {
+    var users by remember { mutableStateOf<List<Profile>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var busyId by remember { mutableStateOf<String?>(null) }
+    var deleteTarget by remember { mutableStateOf<Profile?>(null) }
+    var reloadKey by remember { mutableStateOf(0) }
+    val scope = rememberCoroutineScope()
+
+    suspend fun reload() {
+        loading = true
+        runCatching { repository.listUsers() }
+            .onSuccess {
+                users = it
+                error = null
+            }
+            .onFailure { error = friendlyAdminError(it) }
+        loading = false
+    }
+
+    fun decide(user: Profile, status: String) {
+        if (busyId != null) return
+        scope.launch {
+            busyId = user.id
+            message = null
+            runCatching { repository.setUserStatus(user.id, status) }
+                .onSuccess {
+                    message = if (status == "approved") {
+                        "تم اعتماد المستخدم بنجاح."
+                    } else {
+                        "تم رفض المستخدم."
+                    }
+                }
+                .onFailure { message = friendlyAdminError(it) }
+            busyId = null
+            reload()
+        }
+    }
+
+    LaunchedEffect(reloadKey) { reload() }
+
+    ScreenFrame {
+        PageColumn {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "‹",
+                    color = Gold,
+                    fontSize = 30.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier
+                        .clickable(onClick = onBack)
+                        .padding(horizontal = 8.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        "إدارة المستخدمين",
+                        color = Cream,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        "اعتماد الحسابات أو رفضها أو حذفها",
+                        color = Color(0xFF9C9DA4),
+                        fontSize = 11.sp
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Image(
+                    painter = painterResource(R.drawable.logo),
+                    contentDescription = "شعار المكتب",
+                    modifier = Modifier.size(48.dp)
+                )
+            }
+
+            if (loading) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 30.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(color = Gold)
+                }
+            }
+
+            if (error != null) {
+                Text(
+                    error!!,
+                    color = Color(0xFFFF8A80),
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.End
+                )
+            }
+            if (message != null) {
+                Text(
+                    message!!,
+                    color = Mint,
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.End
+                )
+            }
+
+            if (!loading && users.isEmpty()) {
+                Text(
+                    "لا يوجد مستخدمون لعرضهم.",
+                    color = Color(0xFF9C9DA4),
+                    fontSize = 12.sp,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.Center
+                )
+            }
+
+            users.forEach { user ->
+                AdminUserCard(
+                    user = user,
+                    busy = busyId == user.id,
+                    onApprove = { decide(user, "approved") },
+                    onReject = { decide(user, "rejected") },
+                    onDelete = { deleteTarget = user }
+                )
+            }
+
+            OutlinedButton(
+                onClick = {
+                    message = null
+                    reloadKey++
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Gold),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text("تحديث القائمة", fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    deleteTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { if (busyId == null) deleteTarget = null },
+            title = {
+                Text("حذف المستخدم", fontWeight = FontWeight.ExtraBold)
+            },
+            text = {
+                Text(
+                    "سيتم حذف حساب «${target.username ?: target.fullName.ifBlank { "مستخدم" }}» نهائيًا. لا يمكن التراجع عن هذه العملية."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = busyId == null,
+                    onClick = {
+                        scope.launch {
+                            busyId = target.id
+                            message = null
+                            runCatching { repository.deleteUser(target.id) }
+                                .onSuccess { message = "تم حذف المستخدم." }
+                                .onFailure { message = friendlyAdminError(it) }
+                            busyId = null
+                            deleteTarget = null
+                            reload()
+                        }
+                    }
+                ) {
+                    Text("حذف", color = Color(0xFFFF8A80), fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deleteTarget = null },
+                    enabled = busyId == null
+                ) {
+                    Text("إلغاء", color = Color(0xFF9C9DA4))
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AdminUserCard(
+    user: Profile,
+    busy: Boolean,
+    onApprove: () -> Unit,
+    onReject: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val isAdmin = user.role == "admin"
+    val statusColor = when (user.status) {
+        "approved" -> Mint
+        "rejected" -> Color(0xFFFF8A80)
+        else -> Gold
+    }
+    val statusText = when (user.status) {
+        "approved" -> "معتمد"
+        "rejected" -> "مرفوض"
+        else -> "بانتظار الاعتماد"
+    }
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = SurfaceLight),
+        shape = RoundedCornerShape(18.dp),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Border)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    statusText,
+                    color = statusColor,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier
+                        .background(statusColor.copy(alpha = 0.14f), RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 5.dp)
+                )
+                Spacer(Modifier.weight(1f))
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        user.username?.takeIf { it.isNotBlank() }
+                            ?: user.fullName.ifBlank { "مستخدم" },
+                        color = Cream,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    val subtitle = listOfNotNull(
+                        user.phone?.takeIf { it.isNotBlank() },
+                        roleLabel(user.role)
+                    ).joinToString(" · ")
+                    Text(subtitle, color = Color(0xFF9C9DA4), fontSize = 11.sp)
+                }
+            }
+
+            if (isAdmin) {
+                Text(
+                    "حساب مسؤول النظام — لا يمكن تعديله من هنا.",
+                    color = Color(0xFF85878E),
+                    fontSize = 10.sp,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = TextAlign.End
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AdminAction(
+                        text = if (busy) "..." else "اعتماد",
+                        color = Mint,
+                        enabled = !busy && user.status != "approved",
+                        modifier = Modifier.weight(1f),
+                        onClick = onApprove
+                    )
+                    AdminAction(
+                        text = "رفض",
+                        color = Color(0xFFE0B15A),
+                        enabled = !busy && user.status != "rejected",
+                        modifier = Modifier.weight(1f),
+                        onClick = onReject
+                    )
+                    AdminAction(
+                        text = "حذف",
+                        color = Color(0xFFFF8A80),
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                        onClick = onDelete
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AdminAction(
+    text: String,
+    color: Color,
+    enabled: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Text(
+        text,
+        color = if (enabled) color else Color(0xFF6A6C74),
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Bold,
+        textAlign = TextAlign.Center,
+        modifier = modifier
+            .background(
+                color.copy(alpha = if (enabled) 0.14f else 0.05f),
+                RoundedCornerShape(12.dp)
+            )
+            .border(
+                1.dp,
+                color.copy(alpha = if (enabled) 0.5f else 0.15f),
+                RoundedCornerShape(12.dp)
+            )
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 11.dp)
+    )
+}
+
+private fun roleLabel(role: String): String = when (role) {
+    "admin" -> "مسؤول النظام"
+    "lawyer", "assistant" -> "فريق المكتب"
+    else -> "موكل"
+}
+
+private fun friendlyAdminError(error: Throwable): String {
+    val message = error.message.orEmpty()
+    return when {
+        message.contains("NOT_ADMIN") -> "هذه العملية متاحة لمسؤول النظام فقط."
+        message.contains("CANNOT_MODIFY_SELF") -> "لا يمكنك تعديل حسابك الخاص."
+        message.contains("CANNOT_DELETE_SELF") -> "لا يمكنك حذف حسابك الخاص."
+        message.contains("CANNOT_DELETE_ADMIN") -> "لا يمكن حذف حساب مسؤول النظام."
+        message.contains("USER_HAS_RECORDS") ->
+            "لا يمكن حذف المستخدم لوجود قضايا أو مستندات أو فواتير مرتبطة به."
+        message.contains("USER_NOT_FOUND") -> "المستخدم غير موجود."
+        message.contains("INVALID_STATUS") -> "حالة غير صالحة."
+        else -> message.ifBlank { "تعذر تنفيذ العملية." }
+    }
+}
+
+@Composable
 private fun FinanceStat(title: String, amount: String) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(amount, color = Background, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
@@ -1167,7 +1764,9 @@ private fun FinanceStat(title: String, amount: String) {
 }
 
 private fun firstName(profile: Profile?): String =
-    profile?.fullName?.trim()?.split(" ")?.firstOrNull()?.ifBlank { null } ?: "أحمد"
+    profile?.fullName?.trim()?.split(" ")?.firstOrNull()?.ifBlank { null }
+        ?: profile?.username?.takeIf { it.isNotBlank() }
+        ?: "عميلنا"
 
 private fun consultationMode(type: String): String = when (type) {
     "حضورية" -> "in_person"

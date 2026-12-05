@@ -1,10 +1,13 @@
 package com.najjarlaw.office.data
 
 data class Profile(
+    val id: String = "",
     val fullName: String,
-    val phone: String?,
-    val email: String?,
-    val role: String
+    val username: String? = null,
+    val phone: String? = null,
+    val email: String? = null,
+    val role: String,
+    val status: String = "approved"
 )
 
 data class CaseRecord(

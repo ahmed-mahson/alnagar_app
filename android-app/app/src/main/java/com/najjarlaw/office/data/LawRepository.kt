@@ -9,7 +9,13 @@ class LawRepository(private val client: SupabaseClient) {
         var connected = true
 
         val profile = try {
-            client.select("profiles", "select=*&limit=1")
+            val userId = client.session?.userId
+            val query = if (userId != null) {
+                "select=*&id=eq.$userId&limit=1"
+            } else {
+                "select=*&limit=1"
+            }
+            client.select("profiles", query)
                 .optJSONObject(0)
                 ?.let(::parseProfile)
         } catch (e: Exception) {
@@ -61,6 +67,14 @@ class LawRepository(private val client: SupabaseClient) {
         )
     }
 
+    /** Loads only the signed-in user's profile (used to check approval status). */
+    suspend fun loadProfile(): Profile? {
+        val userId = client.session?.userId ?: return null
+        return client.select("profiles", "select=*&id=eq.$userId&limit=1")
+            .optJSONObject(0)
+            ?.let(::parseProfile)
+    }
+
     suspend fun requestConsultation(mode: String, subject: String, details: String): Boolean {
         val userId = client.session?.userId ?: return false
         val payload = JSONObject()
@@ -82,11 +96,37 @@ class LawRepository(private val client: SupabaseClient) {
         )
     }
 
+    /** Admin only: all accounts, newest first. */
+    suspend fun listUsers(): List<Profile> =
+        client.select("profiles", "select=*&order=created_at.desc")
+            .mapObjects(::parseProfile)
+
+    /** Admin only: approve or reject an account. */
+    suspend fun setUserStatus(userId: String, status: String) {
+        client.rpc(
+            "admin_set_status",
+            JSONObject()
+                .put("p_target", userId)
+                .put("p_status", status)
+        )
+    }
+
+    /** Admin only: delete an account that has no legal or financial records. */
+    suspend fun deleteUser(userId: String) {
+        client.rpc(
+            "admin_delete_user",
+            JSONObject().put("p_target", userId)
+        )
+    }
+
     private fun parseProfile(json: JSONObject) = Profile(
+        id = json.optString("id"),
         fullName = json.optString("full_name"),
+        username = json.optString("username").ifBlank { null },
         phone = json.optString("phone").ifBlank { null },
         email = json.optString("email").ifBlank { null },
-        role = json.optString("role", "client")
+        role = json.optString("role", "client"),
+        status = json.optString("status", "approved")
     )
 
     private fun parseCase(json: JSONObject) = CaseRecord(

@@ -35,16 +35,20 @@ app\build\outputs\apk\debug\app-debug.apk
 
 ## المصادقة والبيانات
 
-- `data/SupabaseClient.kt`: تسجيل/إنشاء حساب، تخزين الجلسة في
-  `SharedPreferences`، تحديث تلقائي للتوكن، وطلبات PostgREST.
+- `data/SupabaseClient.kt`: تسجيل بالاسم/الجوال، تحويل المدخل إلى البريد الداخلي
+  عبر `resolve_login`، تخزين الجلسة في `SharedPreferences`، تحديث تلقائي للتوكن،
+  وطلبات PostgREST.
 - `data/LawRepository.kt`: تحميل الملف الشخصي والقضايا والجلسات
-  والمستندات والفواتير، وحجز الاستشارات، وأرشفة المستندات.
+  والمستندات والفواتير، وحجز الاستشارات، وأرشفة المستندات، وإدارة المستخدمين
+  (قائمة/اعتماد/رفض/حذف).
 - المفتاح المستخدم في التطبيق هو **publishable key** فقط.
+- الحسابات الجديدة تبقى `pending` حتى يعتمدها مسؤول النظام.
 - عند تعذّر الوصول للجداول تعمل الواجهة ببيانات تجريبية.
+- الخط الافتراضي: **Cairo** من `res/font/` عبر `AppTypography` في `MainActivity.kt`.
 
 ## الحزمة
 
 - `applicationId`: `com.najjarlaw.office`
 - `minSdk`: 24
 - `targetSdk` / `compileSdk`: 34
-- الإصدار: 1.0
+- الإصدار: 1.1
