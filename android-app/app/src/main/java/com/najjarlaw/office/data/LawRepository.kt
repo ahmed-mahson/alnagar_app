@@ -218,7 +218,9 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         caseType: String,
         description: String,
         judge: String,
-        progress: Int
+        progress: Int,
+        plaintiff: String = "",
+        defendant: String = ""
     ): Boolean {
         val userId = uid ?: return false
         if (clientId.isBlank()) throw IllegalStateException("CLIENT_REQUIRED")
@@ -234,6 +236,8 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
             .put("client_id", clientId)
             .put("lead_lawyer_id", userId)
             .put("created_by", userId)
+            .put("plaintiff", plaintiff.trim().ifBlank { JSONObject.NULL })
+            .put("defendant", defendant.trim().ifBlank { JSONObject.NULL })
         client.insert("cases", payload)
         return true
     }
@@ -312,7 +316,8 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         totalAmount: Double,
         paidAmount: Double,
         status: String,
-        attachment: PickedFile?
+        attachment: PickedFile?,
+        caseId: String? = null
     ): Boolean {
         if (clientId.isBlank()) throw IllegalStateException("CLIENT_REQUIRED")
         val payload = JSONObject()
@@ -321,6 +326,7 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
             .put("total_amount", totalAmount)
             .put("paid_amount", paidAmount)
             .put("status", status)
+            .put("case_id", caseId?.takeIf { it.isNotBlank() } ?: JSONObject.NULL)
         if (attachment != null) {
             val path = "$clientId/${UUID.randomUUID()}_${sanitizeFileName(attachment.name)}"
             client.uploadObject(path, attachment.bytes, attachment.mimeType.ifBlank { "application/octet-stream" })
@@ -563,7 +569,9 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         clientName = names[json.optString("client_id")],
         progress = json.optInt("progress", 0),
         nextHearingAt = json.optString("next_hearing_at").ifBlank { null },
-        openedAt = json.optString("opened_at").ifBlank { null }
+        openedAt = json.optString("opened_at").ifBlank { null },
+        plaintiff = json.optString("plaintiff").ifBlank { null },
+        defendant = json.optString("defendant").ifBlank { null }
     )
 
     private fun parseHearing(json: JSONObject) = HearingRecord(
@@ -607,7 +615,8 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         attachmentPath = json.optString("attachment_path").ifBlank { null },
         attachmentName = json.optString("attachment_name").ifBlank { null },
         attachmentMime = json.optString("attachment_mime").ifBlank { null },
-        issueDate = json.optString("issue_date").ifBlank { null }
+        issueDate = json.optString("issue_date").ifBlank { null },
+        caseId = json.optString("case_id").ifBlank { null }
     )
 
     private fun parseConsultation(json: JSONObject, names: Map<String, String>) = ConsultationRecord(

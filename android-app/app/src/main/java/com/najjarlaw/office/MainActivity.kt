@@ -13,7 +13,6 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.DocumentsContract
-import android.telephony.SmsManager
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
@@ -896,7 +895,7 @@ private fun AboutScreen(onBack: () -> Unit) {
                         openExternal(context, "https://t.me/+967771421919")
                     }
                 }
-                Text("الإصدار 1.5", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
+                Text("الإصدار 1.6", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
             }
         }
     }
@@ -1264,8 +1263,11 @@ private fun CasesScreen(
     var status by remember { mutableStateOf("active") }
     var type by remember { mutableStateOf("other") }
     var clientId by remember { mutableStateOf("") }
+    var plaintiff by remember { mutableStateOf("") }
+    var defendant by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     val clients = data.clients
     val filtered = data.cases.filter { c ->
         (filter == "all" || c.status == filter) &&
@@ -1290,6 +1292,8 @@ private fun CasesScreen(
                 AppField(number, { number = it }, "رقم القضية")
                 AppField(title, { title = it }, "عنوان القضية")
                 ChoiceField("نوع القضية", listOf("commercial" to "تجارية", "civil" to "مدنية", "criminal" to "جزائية", "family" to "أحوال شخصية", "labor" to "عمالية", "administrative" to "إدارية", "other" to "أخرى"), type) { type = it }
+                AppField(plaintiff, { plaintiff = it }, "اسم المدعي")
+                AppField(defendant, { defendant = it }, "اسم المدعى عليه")
                 AppField(court, { court = it }, "المحكمة")
                 AppField(judge, { judge = it }, "القاضي (اختياري)")
                 StatusChips(listOf("active" to "نشطة", "pending" to "قيد الانتظار", "on_hold" to "موقوفة", "closed" to "مغلقة"), status) { status = it }
@@ -1297,12 +1301,19 @@ private fun CasesScreen(
                 AppField(description, { description = it }, "وصف القضية", singleLine = false)
                 PrimaryButton(if (busy) "جارٍ الحفظ..." else "حفظ القضية", enabled = !busy && number.isNotBlank() && title.isNotBlank()) {
                     busy = true
+                    val targetClientId = clientId.ifBlank { clients.first().id }
+                    val caseNumber = number.trim()
+                    val caseType = type
+                    val plaintiffName = plaintiff.trim()
+                    val defendantName = defendant.trim()
                     scope.launch {
                         runCatching {
-                            repository.createCase(number, title, court, status, clientId.ifBlank { clients.first().id }, type, description, judge, progress.toIntOrNull() ?: 0)
+                            repository.createCase(caseNumber, title, court, status, targetClientId, caseType, description, judge, progress.toIntOrNull() ?: 0, plaintiffName, defendantName)
                         }.onSuccess {
                             onMessage("تم حفظ القضية بنجاح.")
-                            number = ""; title = ""; court = ""; judge = ""; description = ""; progress = "0"; status = "active"; showAdd = false
+                            val phone = clients.firstOrNull { it.id == targetClientId }?.phone
+                            sendClientSms(context, phone, smsCaseOpened(caseNumber, caseType, plaintiffName, defendantName), onMessage)
+                            number = ""; title = ""; court = ""; judge = ""; description = ""; progress = "0"; status = "active"; plaintiff = ""; defendant = ""; showAdd = false
                             onRefresh()
                         }.onFailure { onMessage(friendlyError(it)) }
                         busy = false
@@ -1332,6 +1343,7 @@ private fun CaseDetailScreen(
 ) {
     val case = data.cases.firstOrNull { it.id == caseId }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var showHearing by remember { mutableStateOf(false) }
     var date by remember { mutableStateOf("") }
     var time by remember { mutableStateOf("09:00") }
@@ -1356,6 +1368,8 @@ private fun CaseDetailScreen(
                 Spacer(Modifier.height(2.dp))
                 InfoRow("الموكل", case.clientName ?: "—")
                 InfoRow("النوع", caseTypeLabel(case.caseType))
+                if (!case.plaintiff.isNullOrBlank()) InfoRow("المدعي", case.plaintiff)
+                if (!case.defendant.isNullOrBlank()) InfoRow("المدعى عليه", case.defendant)
                 InfoRow("المحكمة", case.court ?: "—")
                 InfoRow("القاضي", case.judge ?: "—")
                 InfoRow("التقدم", "${case.progress}%")
@@ -1387,9 +1401,16 @@ private fun CaseDetailScreen(
                 AppField(outcome, { outcome = it }, "القرار / نتيجة الجلسة (اختياري)", singleLine = false)
                 PrimaryButton(if (busy) "..." else "حفظ الجلسة", enabled = !busy && date.isNotBlank() && time.isNotBlank()) {
                     busy = true
+                    val scheduledAt = "${date.trim()}T${time.trim()}:00"
+                    val hearingNo = data.hearings.count { it.caseId == case.id } + 1
                     scope.launch {
-                        runCatching { repository.createHearing(case.id, "${date.trim()}T${time.trim()}:00", room, purpose, judge, outcome) }
-                            .onSuccess { onMessage("تمت إضافة الجلسة."); showHearing = false; date = ""; room = ""; purpose = ""; judge = ""; outcome = ""; onRefresh() }
+                        runCatching { repository.createHearing(case.id, scheduledAt, room, purpose, judge, outcome) }
+                            .onSuccess {
+                                onMessage("تمت إضافة الجلسة.")
+                                val phone = data.clients.firstOrNull { it.id == case.clientId }?.phone
+                                sendClientSms(context, phone, smsHearing(case.caseNumber, hearingNo, scheduledAt), onMessage)
+                                showHearing = false; date = ""; room = ""; purpose = ""; judge = ""; outcome = ""; onRefresh()
+                            }
                             .onFailure { onMessage(friendlyError(it)) }
                         busy = false
                     }
@@ -2006,6 +2027,7 @@ private fun CalendarScreen(
     var busy by remember { mutableStateOf(false) }
     var decisionFor by remember { mutableStateOf<HearingRecord?>(null) }
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     PageColumn {
         Header("التقويم القضائي", "الجلسات والمواعيد والقرارات", onBack)
@@ -2023,11 +2045,18 @@ private fun CalendarScreen(
                 AppField(outcome, { outcome = it }, "القرار (اختياري)", singleLine = false)
                 PrimaryButton(if (busy) "..." else "حفظ الجلسة", enabled = !busy && date.isNotBlank() && time.isNotBlank()) {
                     busy = true
+                    val targetCase = data.cases.firstOrNull { it.id == caseId.ifBlank { data.cases.first().id } }
+                    val scheduledAt = "${date.trim()}T${time.trim()}:00"
+                    val hearingNo = data.hearings.count { it.caseId == targetCase?.id } + 1
                     scope.launch {
                         runCatching {
-                            repository.createHearing(caseId.ifBlank { data.cases.first().id }, "${date.trim()}T${time.trim()}:00", room, purpose, judge, outcome)
+                            repository.createHearing(targetCase?.id ?: return@runCatching false, scheduledAt, room, purpose, judge, outcome)
                         }.onSuccess {
                             onMessage("تمت إضافة الجلسة.")
+                            if (targetCase != null) {
+                                val phone = data.clients.firstOrNull { it.id == targetCase.clientId }?.phone
+                                sendClientSms(context, phone, smsHearing(targetCase.caseNumber, hearingNo, scheduledAt), onMessage)
+                            }
                             date = ""; room = ""; purpose = ""; judge = ""; outcome = ""; showAdd = false
                             onRefresh()
                         }.onFailure { onMessage(friendlyError(it)) }
@@ -2312,34 +2341,13 @@ private fun FinanceScreen(
     var busy by remember { mutableStateOf(false) }
     var paymentFor by remember { mutableStateOf<InvoiceRecord?>(null) }
     var editFor by remember { mutableStateOf<InvoiceRecord?>(null) }
-    var pendingSms by remember { mutableStateOf<Pair<String, String>?>(null) }
-
-    val smsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val payload = pendingSms
-        if (granted && payload != null) {
-            if (sendSms(payload.first, payload.second)) onMessage("تم إرسال رسالة SMS للموكل.") else onMessage("تعذر إرسال الرسالة النصية.")
-        } else if (!granted) {
-            onMessage("لم يتم منح صلاحية إرسال الرسائل، وتم حفظ الإشعار داخل التطبيق.")
-        }
-        pendingSms = null
-    }
+    var invoiceCaseId by remember { mutableStateOf("") }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             scope.launch {
                 runCatching { readPickedFile(context, uri) }.onSuccess { picked = it }.onFailure { onMessage("تعذر قراءة الملف.") }
             }
-        }
-    }
-
-    fun notifyClient(phone: String?, message: String) {
-        if (phone.isNullOrBlank()) return
-        val granted = context.checkSelfPermission(android.Manifest.permission.SEND_SMS) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            if (sendSms(phone, message)) onMessage("تم إرسال رسالة SMS للموكل.") else onMessage("تعذر إرسال الرسالة النصية.")
-        } else {
-            pendingSms = phone to message
-            smsPermission.launch(android.Manifest.permission.SEND_SMS)
         }
     }
 
@@ -2396,7 +2404,7 @@ private fun FinanceScreen(
             val phone = focusClient?.phone
             if (!phone.isNullOrBlank()) {
                 SecondaryButton("إرسال الكشف SMS", modifier = Modifier.weight(1f)) {
-                    notifyClient(phone, statementText())
+                    sendClientSms(context, phone, statementText(), onMessage)
                 }
             }
         }
@@ -2408,9 +2416,14 @@ private fun FinanceScreen(
             } else {
                 InputCard {
                     if (clientIdFilter == null) {
-                        ChoiceField("الموكل", data.clients.map { it.id to (it.fullName.ifBlank { it.username.orEmpty() }) }, clientId.ifBlank { data.clients.first().id }) { clientId = it }
+                        ChoiceField("الموكل", data.clients.map { it.id to (it.fullName.ifBlank { it.username.orEmpty() }) }, clientId.ifBlank { data.clients.first().id }) { clientId = it; invoiceCaseId = "" }
                     }
                     AppField(number, { number = it }, "رقم الفاتورة")
+                    val formClientId = clientId.ifBlank { data.clients.first().id }
+                    val formCases = data.cases.filter { it.clientId == formClientId }
+                    if (formCases.isNotEmpty()) {
+                        ChoiceField("القضية (اختياري)", listOf("" to "بدون قضية") + formCases.map { it.id to "${it.caseNumber} · ${caseTypeLabel(it.caseType)}" }, invoiceCaseId) { invoiceCaseId = it }
+                    }
                     AppField(total, { total = it.filter { c -> c.isDigit() || c == '.' } }, "إجمالي المبلغ", KeyboardType.Number)
                     AppField(paid, { paid = it.filter { c -> c.isDigit() || c == '.' } }, "المبلغ المدفوع", KeyboardType.Number)
                     StatusChips(listOf("unpaid" to "غير مدفوعة", "partial" to "جزئية", "paid" to "مدفوعة"), status) { status = it }
@@ -2424,20 +2437,21 @@ private fun FinanceScreen(
                         val paidValue = paid.toDoubleOrNull() ?: 0.0
                         scope.launch {
                             runCatching {
-                                repository.createInvoice(invoiceNumber, targetId, totalValue, paidValue, status, picked)
+                                repository.createInvoice(invoiceNumber, targetId, totalValue, paidValue, status, picked, invoiceCaseId)
                             }.onSuccess {
                                 onMessage("تم حفظ الفاتورة.")
                                 if (picked != null && DriveVault.isLinked(context)) {
                                     val mirror = picked!!
                                     scope.launch(Dispatchers.IO) { DriveVault.save(context, mirror.name, mirror.mimeType, mirror.bytes) }
                                 }
-                                notifyClient(
-                                    target?.phone,
-                                    "فاتورة رقم $invoiceNumber بمبلغ ${money(totalValue)}، " +
-                                        "المدفوع ${money(paidValue)}، والمبلغ المتبقي ${money((totalValue - paidValue).coerceAtLeast(0.0))}. " +
-                                        "مكتب المحامي د.عبدالناصر النجار"
+                                val linkedCase = data.cases.firstOrNull { it.id == invoiceCaseId }
+                                sendClientSms(
+                                    context, target?.phone,
+                                    smsInvoice(totalValue, debit = true, linkedCase?.caseNumber, linkedCase?.caseType,
+                                        (totalValue - paidValue).coerceAtLeast(0.0)),
+                                    onMessage
                                 )
-                                number = ""; total = ""; paid = ""; status = "unpaid"; picked = null; showAdd = false
+                                number = ""; total = ""; paid = ""; status = "unpaid"; picked = null; invoiceCaseId = ""; showAdd = false
                                 onRefresh()
                             }.onFailure { onMessage(friendlyError(it)) }
                             busy = false
@@ -2471,8 +2485,13 @@ private fun FinanceScreen(
                         .onSuccess { result ->
                             onMessage("تم قيد الدفعة. المتبقي: ${money(result.remaining)}")
                             paymentFor = null
-                            val msg = "تم تسجيل دفعة بمبلغ ${money(amount)} لفاتورة ${invoice.invoiceNumber}. المبلغ المتبقي: ${money(result.remaining)}. مكتب المحامي د.عبدالناصر النجار"
-                            notifyClient(result.clientPhone ?: invoice.let { inv -> data.clients.firstOrNull { it.id == inv.clientId }?.phone }, msg)
+                            val linkedCase = invoice.caseId?.let { cid -> data.cases.firstOrNull { it.id == cid } }
+                            sendClientSms(
+                                context,
+                                result.clientPhone ?: data.clients.firstOrNull { it.id == invoice.clientId }?.phone,
+                                smsInvoice(amount, debit = false, linkedCase?.caseNumber, linkedCase?.caseType, result.remaining),
+                                onMessage
+                            )
                             onRefresh()
                         }
                         .onFailure { onMessage(friendlyError(it)) }
@@ -3638,22 +3657,76 @@ private fun normalizePhone(phone: String): String {
     return digits
 }
 
-private fun sendSms(phone: String, message: String): Boolean = try {
-    val normalized = normalizePhone(phone)
-    if (normalized.length < 7) {
-        false
-    } else {
-        val sms = SmsManager.getDefault()
-        val parts = sms.divideMessage(message)
-        if (parts.size > 1) {
-            sms.sendMultipartTextMessage(normalized, null, parts, null, null)
-        } else {
-            sms.sendTextMessage(normalized, null, message, null, null)
-        }
-        true
+private const val SMS_PREFIX = "مكتب المحامي د.عبدالناصر النجار يشعركم"
+
+/** Opens the phone's SMS app with the recipient and the message already filled in. */
+private fun openSmsComposer(context: Context, phone: String, message: String): Boolean {
+    val number = normalizePhone(phone)
+    if (number.length < 7) return false
+    val sendTo = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number")).apply {
+        putExtra("sms_body", message)
+        putExtra(Intent.EXTRA_TEXT, message)
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
-} catch (e: Exception) {
-    false
+    return runCatching { context.startActivity(sendTo); true }.getOrElse {
+        runCatching {
+            val share = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, message)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(Intent.createChooser(share, "إرسال الرسالة").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            true
+        }.getOrDefault(false)
+    }
+}
+
+/** Prepares the SMS for the client, or explains why it could not be opened. */
+private fun sendClientSms(context: Context, phone: String?, message: String, onMessage: (String) -> Unit) {
+    if (phone.isNullOrBlank()) {
+        onMessage("لا يوجد رقم جوال مسجّل لهذا الموكل.")
+        return
+    }
+    if (openSmsComposer(context, phone, message)) {
+        onMessage("تم تجهيز رسالة SMS للموكل — اضغط إرسال في تطبيق الرسائل.")
+    } else {
+        onMessage("تعذر فتح تطبيق الرسائل النصية على هذا الجهاز.")
+    }
+}
+
+private fun smsCaseOpened(caseNumber: String, caseType: String, plaintiff: String, defendant: String): String = buildString {
+    append("$SMS_PREFIX بأنه تم قيد القضية رقم ${caseNumber.trim()} ${caseTypeLabel(caseType)}")
+    if (plaintiff.isNotBlank()) append(" المدعي ${plaintiff.trim()}")
+    if (defendant.isNotBlank()) append(" ضد المدعى عليه ${defendant.trim()}")
+}
+
+private fun smsHearing(caseNumber: String, hearingNumber: Int, scheduledAt: String): String =
+    "$SMS_PREFIX بموعد جلسة القضية ${caseNumber.trim()} الجلسة رقم $hearingNumber ${arabicDateTime(scheduledAt)}"
+
+private fun smsInvoice(
+    amount: Double,
+    debit: Boolean,
+    caseNumber: String?,
+    caseType: String?,
+    remaining: Double
+): String = buildString {
+    append("$SMS_PREFIX بأنه تم قيد مبلغ ${money(amount)} ${if (debit) "عليكم" else "لكم"} من حسابكم")
+    if (!caseNumber.isNullOrBlank()) {
+        append(" في القضية ${caseNumber.trim()} ${caseTypeLabel(caseType ?: "other")}")
+    }
+    append(" والمتبقي عندكم ${money(remaining)}")
+}
+
+private fun arabicDateTime(value: String): String {
+    val normalized = value.trim().replace(' ', 'T')
+    val formats = listOf("yyyy-MM-dd'T'HH:mm:ss", "yyyy-MM-dd'T'HH:mm", "yyyy-MM-dd")
+    val date = formats.firstNotNullOfOrNull { pattern ->
+        runCatching { SimpleDateFormat(pattern, Locale.US).parse(normalized) }.getOrNull()
+    } ?: return value
+    val dayName = SimpleDateFormat("EEEE", Locale("ar")).format(date)
+    val datePart = SimpleDateFormat("yyyy/MM/dd", Locale.US).format(date)
+    val timePart = SimpleDateFormat("HH:mm", Locale.US).format(date)
+    return "يوم $dayName $datePart الساعة $timePart"
 }
 
 private fun shareBackup(context: Context, json: String, email: String) {

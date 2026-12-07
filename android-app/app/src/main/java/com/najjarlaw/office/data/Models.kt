@@ -28,7 +28,9 @@ data class CaseRecord(
     val clientName: String? = null,
     val progress: Int,
     val nextHearingAt: String? = null,
-    val openedAt: String? = null
+    val openedAt: String? = null,
+    val plaintiff: String? = null,
+    val defendant: String? = null
 )
 
 data class HearingRecord(
@@ -72,7 +74,8 @@ data class InvoiceRecord(
     val attachmentPath: String? = null,
     val attachmentName: String? = null,
     val attachmentMime: String? = null,
-    val issueDate: String? = null
+    val issueDate: String? = null,
+    val caseId: String? = null
 )
 
 data class ConsultationRecord(
