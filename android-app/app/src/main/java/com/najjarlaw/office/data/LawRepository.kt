@@ -1,92 +1,95 @@
 package com.najjarlaw.office.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 class LawRepository(private val client: SupabaseClient) {
 
     private val uid: String? get() = client.session?.userId
 
-    suspend fun loadPortal(): PortalData {
-        var connected = true
-        fun fail() { connected = false }
+    /** Last successfully loaded portal, used to paint the UI instantly on the next launch. */
+    @Volatile
+    var cachedPortal: PortalData? = null
+        private set
 
-        val profile = try {
-            loadProfile()
+    suspend fun loadPortal(): PortalData = coroutineScope {
+        val connected = AtomicBoolean(true)
+
+        suspend fun <T> safe(block: suspend () -> T, fallback: T): T = try {
+            block()
         } catch (e: Exception) {
-            fail(); null
+            connected.set(false)
+            fallback
         }
+
+        val profile = safe({ loadProfile() }, null)
         val isAdmin = profile?.role == "admin"
 
-        val clients = try {
-            if (isAdmin) {
-                client.select("profiles", "select=*&role=eq.client&order=created_at.desc&limit=500")
-                    .mapObjects(::parseProfile)
-            } else {
-                emptyList()
-            }
-        } catch (e: Exception) {
-            fail(); emptyList()
+        // Fetch every table in parallel; only the mapping step depends on the client names.
+        val clientsDeferred = async {
+            safe(
+                {
+                    if (isAdmin) {
+                        client.select("profiles", "select=*&role=eq.client&order=created_at.desc&limit=500")
+                    } else {
+                        JSONArray()
+                    }
+                },
+                JSONArray()
+            )
+        }
+        val casesDeferred = async {
+            safe({ client.select("cases", "select=*&order=created_at.desc&limit=300") }, JSONArray())
+        }
+        val hearingsDeferred = async {
+            safe({ client.select("hearings", "select=*,cases(title)&order=scheduled_at.asc&limit=300") }, JSONArray())
+        }
+        val documentsDeferred = async {
+            safe(
+                { client.select("documents", "select=*&is_archived=eq.false&order=created_at.desc&limit=300") },
+                JSONArray()
+            )
+        }
+        val invoicesDeferred = async {
+            safe({ client.select("invoices", "select=*&order=created_at.desc&limit=300") }, JSONArray())
+        }
+        val consultationsDeferred = async {
+            safe({ client.select("consultations", "select=*&order=created_at.desc&limit=200") }, JSONArray())
+        }
+        val notificationsDeferred = async {
+            safe({ client.select("notifications", "select=*&order=created_at.desc&limit=50") }, JSONArray())
         }
 
+        val clientsJson = clientsDeferred.await()
+        val casesJson = casesDeferred.await()
+        val hearingsJson = hearingsDeferred.await()
+        val documentsJson = documentsDeferred.await()
+        val invoicesJson = invoicesDeferred.await()
+        val consultationsJson = consultationsDeferred.await()
+        val notificationsJson = notificationsDeferred.await()
+
+        val clients = clientsJson.mapObjects(::parseProfile)
         val nameById = HashMap<String, String>()
         clients.forEach { nameById[it.id] = it.fullName.ifBlank { it.username.orEmpty() } }
         profile?.let { nameById[it.id] = it.fullName.ifBlank { it.username.orEmpty() } }
 
-        val cases = try {
-            client.select("cases", "select=*&order=created_at.desc&limit=300")
-                .mapObjects { parseCase(it, nameById) }
-        } catch (e: Exception) {
-            fail(); emptyList()
-        }
-
-        val hearings = try {
-            client.select("hearings", "select=*,cases(title)&order=scheduled_at.asc&limit=300")
-                .mapObjects(::parseHearing)
-        } catch (e: Exception) {
-            fail(); emptyList()
-        }
-
-        val documents = try {
-            client.select("documents", "select=*&is_archived=eq.false&order=created_at.desc&limit=300")
-                .mapObjects { parseDocument(it, nameById) }
-        } catch (e: Exception) {
-            fail(); emptyList()
-        }
-
-        val invoices = try {
-            client.select("invoices", "select=*&order=created_at.desc&limit=300")
-                .mapObjects { parseInvoice(it, nameById) }
-        } catch (e: Exception) {
-            fail(); emptyList()
-        }
-
-        val consultations = try {
-            client.select("consultations", "select=*&order=created_at.desc&limit=200")
-                .mapObjects { parseConsultation(it, nameById) }
-        } catch (e: Exception) {
-            fail(); emptyList()
-        }
-
-        val notifications = try {
-            client.select("notifications", "select=*&order=created_at.desc&limit=50")
-                .mapObjects(::parseNotification)
-        } catch (e: Exception) {
-            emptyList()
-        }
-
-        return PortalData(
+        val result = PortalData(
             profile = profile,
-            cases = cases,
-            hearings = hearings,
-            documents = documents,
-            invoices = invoices,
-            consultations = consultations,
+            cases = casesJson.mapObjects { parseCase(it, nameById) },
+            hearings = hearingsJson.mapObjects(::parseHearing),
+            documents = documentsJson.mapObjects { parseDocument(it, nameById) },
+            invoices = invoicesJson.mapObjects { parseInvoice(it, nameById) },
+            consultations = consultationsJson.mapObjects { parseConsultation(it, nameById) },
             clients = clients,
-            notifications = notifications,
-            connected = connected
+            notifications = notificationsJson.mapObjects(::parseNotification),
+            connected = connected.get()
         )
+        if (result.profile != null) cachedPortal = result
+        result
     }
 
     /** Loads only the signed-in user's profile (used to check approval status). */
@@ -97,16 +100,41 @@ class LawRepository(private val client: SupabaseClient) {
             ?.let(::parseProfile)
     }
 
-    suspend fun requestConsultation(mode: String, subject: String, details: String): Boolean {
+    suspend fun requestConsultation(
+        mode: String,
+        subject: String,
+        details: String,
+        attachment: PickedFile? = null
+    ): Boolean {
         val userId = uid ?: return false
-        val payload = JSONObject()
-            .put("client_id", userId)
-            .put("mode", mode)
-            .put("subject", subject.ifBlank { "استشارة" })
-            .put("details", details)
-            .put("status", "requested")
-        client.insert("consultations", payload)
+        var path: String? = null
+        if (attachment != null) {
+            val storagePath = "$userId/${UUID.randomUUID()}_${sanitizeFileName(attachment.name)}"
+            client.uploadObject(storagePath, attachment.bytes, attachment.mimeType.ifBlank { "application/octet-stream" })
+            path = storagePath
+        }
+        client.rpc(
+            "request_consultation",
+            JSONObject()
+                .put("p_mode", mode)
+                .put("p_subject", subject.trim().ifBlank { "استشارة" })
+                .put("p_details", details.trim())
+                .put("p_attachment_path", path ?: JSONObject.NULL)
+                .put("p_attachment_name", attachment?.name ?: JSONObject.NULL)
+                .put("p_attachment_mime", attachment?.mimeType ?: JSONObject.NULL)
+                .put("p_attachment_size", attachment?.size ?: 0L)
+        )
         return true
+    }
+
+    /** Admin only: reply to a consultation and notify the client. */
+    suspend fun replyConsultation(id: String, reply: String) {
+        client.rpc(
+            "reply_consultation",
+            JSONObject()
+                .put("p_consultation_id", id)
+                .put("p_reply", reply.trim())
+        )
     }
 
     suspend fun updateConsultationStatus(id: String, status: String) {
@@ -238,6 +266,35 @@ class LawRepository(private val client: SupabaseClient) {
             payload.put("attachment_size", attachment.size)
         }
         client.insert("invoices", payload)
+        return true
+    }
+
+    /** Admin only: edit an existing invoice and optionally replace its attachment. */
+    suspend fun updateInvoice(
+        invoiceId: String,
+        invoiceNumber: String,
+        clientId: String,
+        totalAmount: Double,
+        paidAmount: Double,
+        status: String,
+        attachment: PickedFile? = null
+    ): Boolean {
+        if (invoiceId.isBlank()) throw IllegalStateException("INVOICE_NOT_FOUND")
+        val payload = JSONObject()
+            .put("invoice_number", invoiceNumber.trim())
+            .put("total_amount", totalAmount)
+            .put("paid_amount", paidAmount)
+            .put("status", status)
+        if (attachment != null) {
+            val owner = clientId.ifBlank { uid.orEmpty() }
+            val path = "$owner/${UUID.randomUUID()}_${sanitizeFileName(attachment.name)}"
+            client.uploadObject(path, attachment.bytes, attachment.mimeType.ifBlank { "application/octet-stream" })
+            payload.put("attachment_path", path)
+            payload.put("attachment_name", attachment.name)
+            payload.put("attachment_mime", attachment.mimeType.ifBlank { "application/octet-stream" })
+            payload.put("attachment_size", attachment.size)
+        }
+        client.update("invoices", "id=eq.$invoiceId", payload)
         return true
     }
 
@@ -396,7 +453,10 @@ class LawRepository(private val client: SupabaseClient) {
     suspend fun buildBackup(): String {
         val data = loadPortal()
         val root = JSONObject()
-        root.put("exported_at", java.time.Instant.now().toString())
+        val stamp = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+            .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+            .format(java.util.Date())
+        root.put("exported_at", stamp)
         root.put("office", "مكتب المحامي د.عبدالناصر النجار")
         root.put("profile", data.profile?.let(::profileJson) ?: JSONObject.NULL)
         root.put("clients", JSONArray(data.clients.map(::profileJson)))
@@ -495,7 +555,13 @@ class LawRepository(private val client: SupabaseClient) {
         subject = json.optString("subject"),
         details = json.optString("details").ifBlank { null },
         scheduledAt = json.optString("scheduled_at").ifBlank { null },
-        createdAt = json.optString("created_at").ifBlank { null }
+        createdAt = json.optString("created_at").ifBlank { null },
+        attachmentPath = json.optString("attachment_path").ifBlank { null },
+        attachmentName = json.optString("attachment_name").ifBlank { null },
+        attachmentMime = json.optString("attachment_mime").ifBlank { null },
+        attachmentSize = json.optLong("attachment_size", 0L),
+        reply = json.optString("reply").ifBlank { null },
+        repliedAt = json.optString("replied_at").ifBlank { null }
     )
 
     private fun parseNotification(json: JSONObject) = NotificationRecord(
@@ -562,6 +628,10 @@ class LawRepository(private val client: SupabaseClient) {
         .put("mode", c.mode)
         .put("status", c.status)
         .put("subject", c.subject)
+        .put("details", c.details ?: JSONObject.NULL)
+        .put("attachment_name", c.attachmentName ?: JSONObject.NULL)
+        .put("reply", c.reply ?: JSONObject.NULL)
+        .put("replied_at", c.repliedAt ?: JSONObject.NULL)
 }
 
 private fun <T> JSONArray.mapObjects(parser: (JSONObject) -> T): List<T> {

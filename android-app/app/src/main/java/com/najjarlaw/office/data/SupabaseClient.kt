@@ -37,6 +37,13 @@ class SupabaseClient(context: Context) {
     private val prefs =
         context.applicationContext.getSharedPreferences("najjarlaw_session", Context.MODE_PRIVATE)
 
+    /** Small persistent cache that turns a username/phone into the internal login e-mail. */
+    private val loginPrefs =
+        context.applicationContext.getSharedPreferences("najjarlaw_login_cache", Context.MODE_PRIVATE)
+
+    @Volatile
+    private var loginCache: MutableMap<String, String> = HashMap()
+
     @Volatile
     var session: SupabaseSession? = readSession()
         private set
@@ -114,6 +121,12 @@ class SupabaseClient(context: Context) {
     /** Returns the internal login e-mail for a username or phone number. */
     suspend fun resolveLogin(identifier: String): String? =
         withContext(Dispatchers.IO) {
+            val key = identifier.trim().lowercase()
+            loginCache[key]?.let { return@withContext it }
+            loginPrefs.getString("login_$key", null)?.let {
+                loginCache[key] = it
+                return@withContext it
+            }
             val payload = JSONObject().put("p_identifier", identifier.trim()).toString()
             val text = request(
                 method = "POST",
@@ -122,7 +135,12 @@ class SupabaseClient(context: Context) {
                 authenticated = false
             )
             val value = JSONTokener(text).nextValue()
-            if (value == JSONObject.NULL) null else value.toString()
+            val email = if (value == JSONObject.NULL) null else value.toString()
+            if (!email.isNullOrBlank()) {
+                loginCache[key] = email
+                loginPrefs.edit().putString("login_$key", email).apply()
+            }
+            email
         }
 
     suspend fun signOut() = withContext(Dispatchers.IO) {

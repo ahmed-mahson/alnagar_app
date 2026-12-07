@@ -84,7 +84,13 @@ data class ConsultationRecord(
     val subject: String,
     val details: String? = null,
     val scheduledAt: String? = null,
-    val createdAt: String? = null
+    val createdAt: String? = null,
+    val attachmentPath: String? = null,
+    val attachmentName: String? = null,
+    val attachmentMime: String? = null,
+    val attachmentSize: Long = 0,
+    val reply: String? = null,
+    val repliedAt: String? = null
 )
 
 data class NotificationRecord(

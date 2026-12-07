@@ -69,6 +69,7 @@ import com.najjarlaw.office.data.DocumentRecord
 import com.najjarlaw.office.data.HearingRecord
 import com.najjarlaw.office.data.InvoiceRecord
 import com.najjarlaw.office.data.LawRepository
+import com.najjarlaw.office.data.NotificationRecord
 import com.najjarlaw.office.data.PickedFile
 import com.najjarlaw.office.data.PortalData
 import com.najjarlaw.office.data.Profile
@@ -79,6 +80,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
 
 private val Gold = Color(0xFFD9A441)
@@ -91,6 +95,8 @@ private val Cream = Color(0xFFF5F0E6)
 private val Mint = Color(0xFF79B9A4)
 private val Danger = Color(0xFFFF8A80)
 private val Muted = Color(0xFF9C9DA4)
+private val WhatsAppGreen = Color(0xFF25D366)
+private val TelegramBlue = Color(0xFF2AABEE)
 
 private const val OFFICE_NAME = "المحامي د.عبدالناصر النجار"
 private const val OFFICE_NAME_EN = "Lawyer Dr. Abdulnasser Al-Najjar"
@@ -217,7 +223,7 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
             Text(
                 OFFICE_NAME_EN,
                 color = Gold,
-                fontSize = 11.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center
             )
@@ -228,7 +234,7 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                 fontSize = 22.sp,
                 fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.fillMaxWidth(),
-                textAlign = TextAlign.End
+                textAlign = TextAlign.Start
             )
             Spacer(Modifier.height(14.dp))
 
@@ -461,10 +467,12 @@ private fun NajjarLawApp(
     initialProfile: Profile?,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var selected by remember { mutableStateOf(Tab.Home) }
-    var data by remember { mutableStateOf(PortalData.Empty) }
-    var loading by remember { mutableStateOf(true) }
+    val cachedPortal = remember { repository.cachedPortal }
+    var data by remember { mutableStateOf(cachedPortal ?: PortalData.Empty) }
+    var loading by remember { mutableStateOf(cachedPortal == null) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var isAdmin by remember { mutableStateOf(initialProfile?.role == "admin") }
@@ -472,12 +480,15 @@ private fun NajjarLawApp(
     val isWide = LocalConfiguration.current.screenWidthDp >= 600
 
     suspend fun refresh() {
-        loading = true
+        if (data.profile == null) loading = true
         runCatching { repository.loadPortal() }
-            .onSuccess {
-                data = it
-                isAdmin = it.profile?.role == "admin"
+            .onSuccess { fresh ->
+                data = fresh
+                isAdmin = fresh.profile?.role == "admin"
                 error = null
+                if (fresh.isAdmin && DriveVault.isLinked(context)) {
+                    scope.launch(Dispatchers.IO) { DriveVault.autoSync(context, repository, fresh) }
+                }
             }
             .onFailure { error = friendlyError(it) }
         loading = false
@@ -545,6 +556,10 @@ private fun NajjarLawApp(
                     val sub = subScreen
                     if (sub != null) {
                         when {
+                            sub == "agenda" -> AgendaScreen(
+                                repository = repository, data = data, isAdmin = isAdmin,
+                                onRefresh = ::refreshNow, onMessage = ::showNotice, onBack = { subScreen = null }
+                            )
                             sub == "calendar" -> CalendarScreen(
                                 repository = repository, data = data, loading = loading,
                                 onRefresh = ::refreshNow, onMessage = ::showNotice, onBack = { subScreen = null }
@@ -554,7 +569,12 @@ private fun NajjarLawApp(
                                 onRefresh = ::refreshNow, onMessage = ::showNotice, onBack = { subScreen = null }
                             )
                             sub == "finance" -> FinanceScreen(
+                                repository = repository, data = data, clientIdFilter = null,
+                                onRefresh = ::refreshNow, onMessage = ::showNotice, onBack = { subScreen = null }
+                            )
+                            sub.startsWith("finance:") -> FinanceScreen(
                                 repository = repository, data = data,
+                                clientIdFilter = sub.removePrefix("finance:").ifBlank { null },
                                 onRefresh = ::refreshNow, onMessage = ::showNotice, onBack = { subScreen = null }
                             )
                             sub == "archive" -> ArchiveScreen(
@@ -582,7 +602,7 @@ private fun NajjarLawApp(
                             sub.startsWith("client:") -> ClientDetailScreen(
                                 repository = repository, data = data, clientId = sub.removePrefix("client:"),
                                 onRefresh = ::refreshNow, onMessage = ::showNotice,
-                                onBack = { subScreen = null }
+                                onBack = { subScreen = null }, onOpenSub = { subScreen = it }
                             )
                             else -> { subScreen = null }
                         }
@@ -653,14 +673,14 @@ private fun PageColumn(modifier: Modifier = Modifier, content: @Composable Colum
 @Composable
 private fun BrandHeader(subtitle: String? = null) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Image(painter = painterResource(R.drawable.logo), contentDescription = "شعار المكتب", modifier = Modifier.size(52.dp))
+        Image(painter = painterResource(R.drawable.logo), contentDescription = "شعار المكتب", modifier = Modifier.size(66.dp))
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
             if (subtitle != null) {
                 Text(subtitle, color = Muted, fontSize = 11.sp, textAlign = TextAlign.Start)
             }
             Text(OFFICE_NAME, color = Cream, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start)
-            Text(OFFICE_NAME_EN, color = Gold, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Start)
+            Text(OFFICE_NAME_EN, color = Gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Start)
         }
     }
 }
@@ -671,7 +691,7 @@ private fun Header(title: String, subtitle: String? = null, onBack: (() -> Unit)
         if (onBack != null) {
             IconButton(onClick = onBack) { Icon(Icons.Filled.ArrowBack, contentDescription = "رجوع", tint = Gold) }
         } else {
-            Image(painter = painterResource(R.drawable.logo), contentDescription = "شعار المكتب", modifier = Modifier.size(46.dp))
+            Image(painter = painterResource(R.drawable.logo), contentDescription = "شعار المكتب", modifier = Modifier.size(54.dp))
             Spacer(Modifier.width(10.dp))
         }
         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
@@ -708,7 +728,7 @@ private fun HomeScreen(
     val nextHearing = hearings.firstOrNull { it.status == "scheduled" } ?: hearings.firstOrNull()
 
     PageColumn {
-        BrandHeader(if (isAdmin) "لوحة مدير النظام" else "بوابة الموكل")
+        BrandHeader(if (isAdmin) "لوحة مدير النظام" else null)
 
         Card(
             colors = CardDefaults.cardColors(containerColor = SurfaceLight),
@@ -716,8 +736,6 @@ private fun HomeScreen(
             border = BorderStroke(1.dp, Border)
         ) {
             Row(modifier = Modifier.padding(18.dp).heightIn(min = 120.dp), verticalAlignment = Alignment.CenterVertically) {
-                Image(painter = painterResource(R.drawable.logo), contentDescription = null, modifier = Modifier.size(96.dp).alpha(0.95f))
-                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                     Text("مرحبًا، ${firstName(data.profile)}", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
                     Text(
@@ -733,7 +751,7 @@ private fun HomeScreen(
             }
         }
 
-        if (!loading) {
+        if (isAdmin && !loading) {
             SectionTitle("نظرة سريعة")
             Row(
                 modifier = Modifier.fillMaxWidth().background(Surface, RoundedCornerShape(18.dp)).border(1.dp, Border, RoundedCornerShape(18.dp)).padding(vertical = 14.dp),
@@ -741,11 +759,7 @@ private fun HomeScreen(
             ) {
                 Stat(activeCases.twoDigits(), "قضايا نشطة")
                 Stat(upcoming.twoDigits(), "جلسة قادمة")
-                if (isAdmin) {
-                    Stat(data.clients.size.twoDigits(), "موكل")
-                } else {
-                    Stat(documents.size.twoDigits(), "ملف")
-                }
+                Stat(data.clients.size.twoDigits(), "موكل")
             }
         }
 
@@ -769,7 +783,7 @@ private fun HomeScreen(
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 QuickAction("قضاياي", "⚖", Modifier.weight(1f)) { onOpenSub("mycases") }
-                QuickAction("جلساتي", "🗓", Modifier.weight(1f)) { onNavigate(Tab.Sessions) }
+                QuickAction("جلساتي", "🗓", Modifier.weight(1f)) { onOpenSub("agenda") }
                 QuickAction("ملفاتي", "▤", Modifier.weight(1f)) { onNavigate(Tab.Documents) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -779,8 +793,13 @@ private fun HomeScreen(
             }
         }
 
-        SectionTitle("أقرب جلسة", "عرض الجلسات") { onNavigate(if (isAdmin) Tab.Home else Tab.Sessions) }
-        if (nextHearing == null) EmptyState("لا توجد جلسات مجدولة بعد.") else NextHearingCard(nextHearing) { }
+        if (isAdmin && data.notifications.isNotEmpty()) {
+            SectionTitle("إشعارات مدير النظام", "الاستشارات") { onOpenSub("consultations") }
+            data.notifications.take(4).forEach { notification -> NotificationRow(notification) }
+        }
+
+        SectionTitle("أقرب جلسة", "عرض الأجندة") { onOpenSub("agenda") }
+        if (nextHearing == null) EmptyState("لا توجد جلسات مجدولة بعد.") else NextHearingCard(nextHearing) { onOpenSub("agenda") }
 
         SectionTitle(if (isAdmin) "أحدث القضايا" else "قضاياي", "عرض الكل") { onNavigate(Tab.Cases) }
         if (cases.isEmpty()) {
@@ -808,7 +827,8 @@ private fun MoreScreen(
 ) {
     PageColumn {
         BrandHeader("المزيد والإعدادات")
-        MenuCard("الجلسات والتقويم", "متابعة الجلسات والقرارات", "🗓") { onOpenSub("calendar") }
+        MenuCard("الأجندة", "المواعيد والجلسات والتنبيهات", "🗓") { onOpenSub("agenda") }
+        MenuCard("الجلسات والقرارات", "متابعة الجلسات والقرارات", "⚖") { onOpenSub("calendar") }
         MenuCard("الاستشارات", "طلبات الاستشارة الواردة", "✉") { onOpenSub("consultations") }
         MenuCard("الملف المالي", "الفواتير والمدفوعات", "﷼") { onOpenSub("finance") }
         MenuCard("الأرشيف", "السجلات المؤرشفة والاستعادة", "🗄") { onOpenSub("archive") }
@@ -827,16 +847,59 @@ private fun MoreScreen(
 
 @Composable
 private fun AboutScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
     PageColumn {
         Header("عن التطبيق", "مكتب المحامي د.عبدالناصر النجار", onBack)
         Card(colors = CardDefaults.cardColors(containerColor = SurfaceLight), shape = RoundedCornerShape(20.dp), border = BorderStroke(1.dp, Border)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(OFFICE_NAME, color = Gold, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start)
-                Text(OFFICE_NAME_EN, color = Cream, fontSize = 12.sp, textAlign = TextAlign.Start)
+                Text(OFFICE_NAME_EN, color = Cream, fontSize = 13.sp, textAlign = TextAlign.Start)
                 Text("بوابة إدارة المكتب والمحاماة: القضايا، الموكلون، الجلسات والقرارات، المستندات والأرشيف، الاستشارات، والملف المالي.", color = Muted, fontSize = 12.sp, lineHeight = 20.sp, textAlign = TextAlign.Start)
-                Text("الإصدار 1.3", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
+                HorizontalDivider(color = Border)
+                Text("تصميم وبرمجة المهندس/احمد حسين محسون", color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ContactBadge("✆", "734840710", WhatsAppGreen, Modifier.weight(1f)) {
+                        openExternal(context, "https://wa.me/967734840710")
+                    }
+                    ContactBadge("✈", "771421919", TelegramBlue, Modifier.weight(1f)) {
+                        openExternal(context, "https://t.me/+967771421919")
+                    }
+                }
+                Text("الإصدار 1.4", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
             }
         }
+    }
+}
+
+@Composable
+private fun ContactBadge(
+    icon: String,
+    number: String,
+    color: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = modifier.height(46.dp)
+            .background(color.copy(alpha = 0.14f), RoundedCornerShape(13.dp))
+            .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(13.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(26.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
+            Text(icon, color = Background, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+        }
+        Spacer(Modifier.width(7.dp))
+        Text(number, color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+    }
+}
+
+private fun openExternal(context: Context, url: String) {
+    runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 }
 
@@ -1107,6 +1170,26 @@ private fun NextHearingCard(hearing: HearingRecord, onClick: () -> Unit) {
 }
 
 @Composable
+private fun NotificationRow(notification: NotificationRecord) {
+    Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, Border)) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.Top) {
+            Box(
+                Modifier.padding(top = 5.dp).size(8.dp)
+                    .background(if (notification.isRead) Muted else Gold, CircleShape)
+            )
+            Spacer(Modifier.width(9.dp))
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                Text(notification.title, color = Cream, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+                if (!notification.body.isNullOrBlank()) {
+                    Text(notification.body, color = Color(0xFFB7B9C0), fontSize = 10.sp, lineHeight = 16.sp, textAlign = TextAlign.Start)
+                }
+                Text(shortDate(notification.createdAt), color = Muted, fontSize = 9.sp, textAlign = TextAlign.Start)
+            }
+        }
+    }
+}
+
+@Composable
 private fun FilePickerField(file: PickedFile?, onPick: () -> Unit, onClear: () -> Unit) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (file == null) {
@@ -1293,7 +1376,7 @@ private fun CaseDetailScreen(
 
         SectionTitle("الملف المالي")
         val invoices = data.invoices.filter { it.clientId == case.clientId }
-        if (invoices.isEmpty()) EmptyState("لا توجد فواتير لهذا الموكل.") else invoices.forEach { InvoiceCard(repository, it, isAdmin, onMessage) { } }
+        if (invoices.isEmpty()) EmptyState("لا توجد فواتير لهذا الموكل.") else invoices.forEach { InvoiceCard(repository, it, isAdmin, onMessage, onRecordPayment = {}) }
     }
 
     if (confirmArchive && case != null) {
@@ -1387,7 +1470,8 @@ private fun ClientDetailScreen(
     clientId: String,
     onRefresh: () -> Unit,
     onMessage: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSub: (String) -> Unit
 ) {
     val client = data.clients.firstOrNull { it.id == clientId }
     val scope = rememberCoroutineScope()
@@ -1455,13 +1539,31 @@ private fun ClientDetailScreen(
         val docs = data.documents.filter { it.clientId == client.id || it.clientName == client.fullName }
         if (docs.isEmpty()) EmptyState("لا توجد مستندات.") else docs.take(8).forEach { DocumentCard(repository, it, true, onMessage) { } }
 
-        SectionTitle("الملف المالي")
+        SectionTitle("الملف المالي", "فتح الملف المالي") { onOpenSub("finance:${client.id}") }
         val invoices = data.invoices.filter { it.clientId == client.id }
-        if (invoices.isEmpty()) EmptyState("لا توجد فواتير.") else invoices.forEach { InvoiceCard(repository, it, true, onMessage) { } }
+        if (invoices.isEmpty()) {
+            EmptyState("لا توجد فواتير — اضغط «فتح الملف المالي» لإضافة فاتورة.")
+        } else {
+            val total = invoices.sumOf { it.total }
+            val paid = invoices.sumOf { it.paid }
+            Card(colors = CardDefaults.cardColors(containerColor = GoldSoft), shape = RoundedCornerShape(16.dp)) {
+                Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    FinanceStat("المتبقي", money((total - paid).coerceAtLeast(0.0)))
+                    FinanceStat("المدفوع", money(paid))
+                    FinanceStat("الإجمالي", money(total))
+                }
+            }
+            invoices.forEach { InvoiceCard(repository, it, true, onMessage, onRecordPayment = {}) }
+            SecondaryButton("إدارة الفواتير والدفعات", modifier = Modifier.fillMaxWidth()) { onOpenSub("finance:${client.id}") }
+        }
 
         SectionTitle("الاستشارات")
         val consultations = data.consultations.filter { it.clientId == client.id }
-        if (consultations.isEmpty()) EmptyState("لا توجد استشارات.") else consultations.forEach { ConsultationCard(it) }
+        if (consultations.isEmpty()) {
+            EmptyState("لا توجد استشارات.")
+        } else {
+            consultations.forEach { ConsultationCard(it, repository, isAdmin = true, onMessage = onMessage) }
+        }
     }
 
     if (confirmDelete) {
@@ -1603,12 +1705,9 @@ private fun DocumentCard(
                 if (doc.storagePath != null) {
                     SecondaryButton("فتح الملف", modifier = Modifier.weight(1f)) {
                         scope.launch {
-                            runCatching { repository.signedUrl(doc.storagePath) }
-                                .onSuccess { url ->
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                                        .onFailure { onMessage("لا يوجد تطبيق لعرض هذا الملف.") }
-                                }
-                                .onFailure { onMessage(friendlyError(it)) }
+                            runCatching {
+                                openStorageFile(context, repository, doc.storagePath, doc.fileName ?: doc.title, doc.mimeType)
+                            }.onFailure { onMessage(friendlyError(it)) }
                         }
                     }
                 }
@@ -1642,6 +1741,218 @@ private fun SessionsScreen(data: PortalData, isAdmin: Boolean) {
         if (hearings.isEmpty()) EmptyState("لا توجد جلسات بعد.")
         hearings.forEach { HearingCard(it, isAdmin) {} }
     }
+}
+
+// ============================================================
+//  Agenda
+// ============================================================
+@Composable
+private fun AgendaScreen(
+    repository: LawRepository,
+    data: PortalData,
+    isAdmin: Boolean,
+    onRefresh: () -> Unit,
+    onMessage: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val today = remember { Calendar.getInstance() }
+    var year by remember { mutableStateOf(today.get(Calendar.YEAR)) }
+    var month by remember { mutableStateOf(today.get(Calendar.MONTH)) }
+    var selectedDay by remember { mutableStateOf(today.get(Calendar.DAY_OF_MONTH)) }
+    var decisionFor by remember { mutableStateOf<HearingRecord?>(null) }
+
+    val monthStart = remember(year, month) {
+        Calendar.getInstance().apply {
+            clear()
+            set(year, month, 1)
+        }
+    }
+    val daysInMonth = monthStart.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val leading = monthStart.get(Calendar.DAY_OF_WEEK) - 1
+    val monthKey = String.format(Locale.US, "%04d-%02d", year, month + 1)
+    val todayKey = String.format(Locale.US, "%04d-%02d-%02d", today.get(Calendar.YEAR), today.get(Calendar.MONTH) + 1, today.get(Calendar.DAY_OF_MONTH))
+    val selectedKey = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, selectedDay)
+    val monthHearings = data.hearings.filter { it.scheduledAt.take(7) == monthKey }
+    val byDay = monthHearings.groupBy { it.scheduledAt.take(10) }
+    val selectedHearings = byDay[selectedKey].orEmpty().sortedBy { it.scheduledAt }
+    val cells: List<Int?> = List(leading) { null } + (1..daysInMonth).toList()
+
+    fun shiftMonth(delta: Int) {
+        val shifted = Calendar.getInstance().apply {
+            clear()
+            set(year, month, 1)
+            add(Calendar.MONTH, delta)
+        }
+        year = shifted.get(Calendar.YEAR)
+        month = shifted.get(Calendar.MONTH)
+        selectedDay = 1
+    }
+
+    PageColumn {
+        Header("الأجندة", "المواعيد والجلسات والتنبيهات", onBack)
+
+        Card(colors = CardDefaults.cardColors(containerColor = SurfaceLight), shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Border)) {
+            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "‹", color = Gold, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.size(36.dp).clickable { shiftMonth(1) }, textAlign = TextAlign.Center
+                    )
+                    Text(
+                        "${monthName(month + 1)} $year",
+                        color = Cream, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.weight(1f), textAlign = TextAlign.Center
+                    )
+                    Text(
+                        "›", color = Gold, fontSize = 26.sp, fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.size(36.dp).clickable { shiftMonth(-1) }, textAlign = TextAlign.Center
+                    )
+                }
+
+                Row(Modifier.fillMaxWidth()) {
+                    listOf("ح", "ن", "ث", "ر", "خ", "ج", "س").forEach { label ->
+                        Text(label, color = Muted, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                    }
+                }
+
+                cells.chunked(7).forEach { week ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        week.forEach { day ->
+                            if (day == null) {
+                                Spacer(Modifier.weight(1f))
+                            } else {
+                                val key = String.format(Locale.US, "%04d-%02d-%02d", year, month + 1, day)
+                                val hasEvents = byDay.containsKey(key)
+                                val isSelected = day == selectedDay
+                                val isToday = key == todayKey
+                                Column(
+                                    modifier = Modifier.weight(1f).padding(2.dp)
+                                        .background(if (isSelected) Gold else Color.Transparent, RoundedCornerShape(11.dp))
+                                        .border(1.dp, if (isToday && !isSelected) Gold.copy(alpha = 0.55f) else Color.Transparent, RoundedCornerShape(11.dp))
+                                        .clickable { selectedDay = day }
+                                        .padding(vertical = 7.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Text(
+                                        day.toString(),
+                                        color = if (isSelected) Background else Cream,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSelected || isToday) FontWeight.ExtraBold else FontWeight.Normal
+                                    )
+                                    Box(
+                                        Modifier.padding(top = 2.dp).size(4.dp)
+                                            .background(
+                                                if (!hasEvents) Color.Transparent else if (isSelected) Background else Mint,
+                                                CircleShape
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                        repeat(7 - week.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+
+        SectionTitle("مواعيد ${selectedDay} ${monthName(month + 1)}")
+        if (selectedHearings.isEmpty()) {
+            EmptyState("لا توجد مواعيد في هذا اليوم. اختر يومًا آخر من الأجندة.")
+        } else {
+            selectedHearings.forEach { hearing ->
+                AgendaEventCard(hearing, isAdmin) { if (isAdmin) decisionFor = hearing }
+            }
+        }
+
+        SectionTitle("مواعيد الشهر", "${monthHearings.size.twoDigits()} موعد")
+        if (monthHearings.isEmpty()) {
+            EmptyState("لا توجد جلسات مسجلة في هذا الشهر.")
+        } else {
+            monthHearings.sortedBy { it.scheduledAt }.forEach { hearing ->
+                AgendaEventCard(hearing, isAdmin) { if (isAdmin) decisionFor = hearing }
+            }
+        }
+    }
+
+    decisionFor?.let { hearing ->
+        HearingDecisionDialog(
+            hearing = hearing,
+            onDismiss = { decisionFor = null },
+            onSave = { o, n, s ->
+                scope.launch {
+                    runCatching { repository.updateHearingOutcome(hearing.id, o, n, s) }
+                        .onSuccess { onMessage("تم تحديث قرار الجلسة."); decisionFor = null; onRefresh() }
+                        .onFailure { onMessage(friendlyError(it)) }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun AgendaEventCard(hearing: HearingRecord, isAdmin: Boolean, onClick: () -> Unit) {
+    val (day, month, time) = splitDate(hearing.scheduledAt)
+    val tag = agendaTag(hearing.scheduledAt)
+    Card(
+        modifier = Modifier.fillMaxWidth().clickable(enabled = isAdmin, onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = Surface),
+        shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Border)
+    ) {
+        Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(
+                Modifier.size(52.dp, 60.dp).background(Color(0xFF23252B), RoundedCornerShape(13.dp)),
+                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(day, color = Gold, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold)
+                Text(month, color = Muted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(11.dp))
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                Text(hearing.caseTitle ?: hearing.purpose ?: "جلسة", color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+                Text("${hearing.courtroom ?: "—"} · $time · ${statusLabel(hearing.status)}", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
+                if (!hearing.outcome.isNullOrBlank()) Text("القرار: ${hearing.outcome}", color = Mint, fontSize = 10.sp, textAlign = TextAlign.Start)
+            }
+            if (tag.isNotBlank()) {
+                Text(
+                    tag, color = if (tag == "اليوم") Background else Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                    modifier = Modifier.background(if (tag == "اليوم") Gold else Gold.copy(alpha = 0.13f), RoundedCornerShape(7.dp)).padding(horizontal = 6.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun agendaTag(iso: String): String {
+    val dateKey = iso.take(10)
+    val diff = dayDifference(dateKey) ?: return ""
+    return when {
+        diff == 0 -> "اليوم"
+        diff == 1 -> "غدًا"
+        diff == -1 -> "أمس"
+        diff > 1 -> "بعد $diff أيام"
+        diff < -1 -> "متأخر"
+        else -> ""
+    }
+}
+
+private fun dayDifference(dateKey: String): Int? {
+    val format = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+    val target = runCatching { format.parse(dateKey) }.getOrNull() ?: return null
+    val today = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    val targetDay = Calendar.getInstance().apply {
+        time = target
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return ((targetDay.timeInMillis - today.timeInMillis) / 86_400_000L).toInt()
 }
 
 @Composable
@@ -1777,12 +2088,25 @@ private fun ConsultationsScreen(
     onMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     val isAdmin = data.isAdmin
     var mode by remember { mutableStateOf("in_person") }
     var subject by remember { mutableStateOf("") }
     var details by remember { mutableStateOf("") }
+    var picked by remember { mutableStateOf<PickedFile?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var replyFor by remember { mutableStateOf<ConsultationRecord?>(null) }
     val scope = rememberCoroutineScope()
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching { readPickedFile(context, uri) }
+                    .onSuccess { picked = it }
+                    .onFailure { onMessage("تعذر قراءة الملف المحدد.") }
+            }
+        }
+    }
 
     PageColumn {
         Header("الاستشارات", if (isAdmin) "الطلبات الواردة" else "طلب استشارة", onBack)
@@ -1791,11 +2115,16 @@ private fun ConsultationsScreen(
                 StatusChips(listOf("in_person" to "حضورية", "video" to "مرئية", "written" to "مكتوبة"), mode) { mode = it }
                 AppField(subject, { subject = it }, "موضوع الاستشارة")
                 AppField(details, { details = it }, "تفاصيل الاستشارة", singleLine = false)
+                FilePickerField(picked, onPick = { picker.launch(arrayOf("application/pdf", "image/*")) }, onClear = { picked = null })
                 PrimaryButton(if (busy) "جارٍ الإرسال..." else "إرسال طلب الاستشارة", enabled = !busy && subject.isNotBlank()) {
                     busy = true
                     scope.launch {
-                        runCatching { repository.requestConsultation(mode, subject, details) }
-                            .onSuccess { onMessage("تم إرسال طلب الاستشارة."); subject = ""; details = ""; onRefresh() }
+                        runCatching { repository.requestConsultation(mode, subject, details, picked) }
+                            .onSuccess {
+                                onMessage("تم إرسال طلب الاستشارة وأُشعر مدير النظام بها.")
+                                subject = ""; details = ""; picked = null
+                                onRefresh()
+                            }
                             .onFailure { onMessage(friendlyError(it)) }
                         busy = false
                     }
@@ -1805,7 +2134,13 @@ private fun ConsultationsScreen(
 
         if (data.consultations.isEmpty()) EmptyState("لا توجد استشارات.")
         data.consultations.forEach { consultation ->
-            ConsultationCard(consultation)
+            ConsultationCard(
+                consultation = consultation,
+                repository = repository,
+                isAdmin = isAdmin,
+                onMessage = onMessage,
+                onReply = if (isAdmin) { { replyFor = consultation } } else null
+            )
             if (isAdmin) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("confirmed" to "تأكيد", "completed" to "إكمال", "cancelled" to "إلغاء").forEach { (value, label) ->
@@ -1825,18 +2160,97 @@ private fun ConsultationsScreen(
             }
         }
     }
+
+    replyFor?.let { consultation ->
+        var replyText by remember(consultation.id) { mutableStateOf(consultation.reply.orEmpty()) }
+        AlertDialog(
+            onDismissRequest = { replyFor = null },
+            title = { Text("الرد على الاستشارة", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(consultation.subject, color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    if (!consultation.details.isNullOrBlank()) {
+                        Text(consultation.details, color = Muted, fontSize = 11.sp, lineHeight = 17.sp)
+                    }
+                    AppField(replyText, { replyText = it }, "نص الرد / الإفادة", singleLine = false)
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = replyText.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            runCatching { repository.replyConsultation(consultation.id, replyText) }
+                                .onSuccess {
+                                    onMessage("تم إرسال الرد إلى الموكل وإشعاره.")
+                                    replyFor = null
+                                    onRefresh()
+                                }
+                                .onFailure { onMessage(friendlyError(it)) }
+                        }
+                    }
+                ) { Text("إرسال الرد", color = Gold, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { replyFor = null }) { Text("إلغاء", color = Muted) } }
+        )
+    }
 }
 
 @Composable
-private fun ConsultationCard(c: ConsultationRecord) {
+private fun ConsultationCard(
+    consultation: ConsultationRecord,
+    repository: LawRepository,
+    isAdmin: Boolean = false,
+    onMessage: (String) -> Unit,
+    onReply: (() -> Unit)? = null
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(15.dp), border = BorderStroke(1.dp, Border)) {
-        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(c.subject, color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
-                Text(statusLabel(c.status), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text(consultation.subject, color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                Text(statusLabel(consultation.status), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
-            Text(listOfNotNull(c.clientName, modeLabel(c.mode), shortDate(c.createdAt ?: "")).joinToString(" · "), color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
-            if (!c.details.isNullOrBlank()) Text(c.details, color = Color(0xFFB7B9C0), fontSize = 10.sp, textAlign = TextAlign.Start)
+            Text(
+                listOfNotNull(consultation.clientName, modeLabel(consultation.mode), shortDate(consultation.createdAt ?: "")).joinToString(" · "),
+                color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start
+            )
+            if (!consultation.details.isNullOrBlank()) Text(consultation.details, color = Color(0xFFB7B9C0), fontSize = 10.sp, textAlign = TextAlign.Start)
+
+            if (consultation.attachmentPath != null) {
+                SecondaryButton("فتح مرفق الاستشارة", modifier = Modifier.fillMaxWidth()) {
+                    scope.launch {
+                        runCatching {
+                            openStorageFile(
+                                context = context,
+                                repository = repository,
+                                path = consultation.attachmentPath,
+                                fileName = consultation.attachmentName,
+                                mimeType = consultation.attachmentMime
+                            )
+                        }.onFailure { onMessage(friendlyError(it)) }
+                    }
+                }
+            }
+
+            if (!consultation.reply.isNullOrBlank()) {
+                Column(
+                    Modifier.fillMaxWidth().background(Gold.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                        .border(1.dp, Gold.copy(alpha = 0.35f), RoundedCornerShape(12.dp)).padding(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text("رد مدير النظام", color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+                    Text(consultation.reply, color = Cream, fontSize = 11.sp, lineHeight = 18.sp, textAlign = TextAlign.Start)
+                    if (!consultation.repliedAt.isNullOrBlank()) {
+                        Text("تاريخ الرد: ${shortDate(consultation.repliedAt)}", color = Muted, fontSize = 9.sp, textAlign = TextAlign.Start)
+                    }
+                }
+            }
+
+            if (isAdmin && onReply != null) {
+                SecondaryButton(if (consultation.reply.isNullOrBlank()) "الرد وإرسال إفادة للموكل" else "تعديل الرد") { onReply() }
+            }
         }
     }
 }
@@ -1848,21 +2262,25 @@ private fun ConsultationCard(c: ConsultationRecord) {
 private fun FinanceScreen(
     repository: LawRepository,
     data: PortalData,
+    clientIdFilter: String? = null,
     onRefresh: () -> Unit,
     onMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val focusClient = clientIdFilter?.let { id -> data.clients.firstOrNull { it.id == id } }
+    val invoices = if (clientIdFilter == null) data.invoices else data.invoices.filter { it.clientId == clientIdFilter }
     var showAdd by remember { mutableStateOf(false) }
     var number by remember { mutableStateOf("") }
-    var clientId by remember { mutableStateOf("") }
+    var clientId by remember(clientIdFilter) { mutableStateOf(clientIdFilter.orEmpty()) }
     var total by remember { mutableStateOf("") }
     var paid by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("unpaid") }
     var picked by remember { mutableStateOf<PickedFile?>(null) }
     var busy by remember { mutableStateOf(false) }
     var paymentFor by remember { mutableStateOf<InvoiceRecord?>(null) }
+    var editFor by remember { mutableStateOf<InvoiceRecord?>(null) }
     var pendingSms by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val smsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -1894,17 +2312,62 @@ private fun FinanceScreen(
         }
     }
 
-    val totalAll = data.invoices.sumOf { it.total }
-    val paidAll = data.invoices.sumOf { it.paid }
+    fun statementText(): String {
+        val totalAll = invoices.sumOf { it.total }
+        val paidAll = invoices.sumOf { it.paid }
+        val remainingAll = (totalAll - paidAll).coerceAtLeast(0.0)
+        return buildString {
+            appendLine("كشف مالي — مكتب المحامي د.عبدالناصر النجار")
+            focusClient?.let { appendLine("الموكل: ${it.fullName}") }
+            appendLine("عدد الفواتير: ${invoices.size}")
+            invoices.forEach { invoice ->
+                appendLine(
+                    "• فاتورة ${invoice.invoiceNumber}: الإجمالي ${money(invoice.total)}، " +
+                        "المدفوع ${money(invoice.paid)}، المتبقي ${money((invoice.total - invoice.paid).coerceAtLeast(0.0))}"
+                )
+            }
+            appendLine("إجمالي الأتعاب: ${money(totalAll)}")
+            appendLine("إجمالي المدفوع: ${money(paidAll)}")
+            append("المبلغ المتبقي: ${money(remainingAll)}")
+        }
+    }
+
+    fun shareStatement() {
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, statementText())
+            putExtra(Intent.EXTRA_SUBJECT, "كشف مالي — مكتب المحامي د.عبدالناصر النجار")
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(intent, "إرسال الكشف المالي").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }.onFailure { onMessage("لا يوجد تطبيق لمشاركة الكشف.") }
+    }
+
+    val totalAll = invoices.sumOf { it.total }
+    val paidAll = invoices.sumOf { it.paid }
     val remainingAll = (totalAll - paidAll).coerceAtLeast(0.0)
 
     PageColumn {
-        Header("الملف المالي", "الفواتير والمدفوعات — مدير النظام", onBack)
+        Header(
+            "الملف المالي",
+            focusClient?.let { "ملف ${it.fullName}" } ?: "الفواتير والمدفوعات — مدير النظام",
+            onBack
+        )
         Card(colors = CardDefaults.cardColors(containerColor = GoldSoft), shape = RoundedCornerShape(18.dp)) {
             Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
                 FinanceStat("المتبقي", money(remainingAll))
                 FinanceStat("المدفوع", money(paidAll))
                 FinanceStat("إجمالي الأتعاب", money(totalAll))
+            }
+        }
+
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton("كشف مالي", modifier = Modifier.weight(1f)) { shareStatement() }
+            val phone = focusClient?.phone
+            if (!phone.isNullOrBlank()) {
+                SecondaryButton("إرسال الكشف SMS", modifier = Modifier.weight(1f)) {
+                    notifyClient(phone, statementText())
+                }
             }
         }
 
@@ -1914,23 +2377,36 @@ private fun FinanceScreen(
                 EmptyState("أضف موكلًا أولًا.")
             } else {
                 InputCard {
-                    ChoiceField("الموكل", data.clients.map { it.id to (it.fullName.ifBlank { it.username.orEmpty() }) }, clientId.ifBlank { data.clients.first().id }) { clientId = it }
+                    if (clientIdFilter == null) {
+                        ChoiceField("الموكل", data.clients.map { it.id to (it.fullName.ifBlank { it.username.orEmpty() }) }, clientId.ifBlank { data.clients.first().id }) { clientId = it }
+                    }
                     AppField(number, { number = it }, "رقم الفاتورة")
                     AppField(total, { total = it.filter { c -> c.isDigit() || c == '.' } }, "إجمالي المبلغ", KeyboardType.Number)
                     AppField(paid, { paid = it.filter { c -> c.isDigit() || c == '.' } }, "المبلغ المدفوع", KeyboardType.Number)
                     StatusChips(listOf("unpaid" to "غير مدفوعة", "partial" to "جزئية", "paid" to "مدفوعة"), status) { status = it }
                     FilePickerField(picked, onPick = { picker.launch(arrayOf("application/pdf", "image/*")) }, onClear = { picked = null })
-                    PrimaryButton(if (busy) "جارٍ الحفظ..." else "حفظ الفاتورة", enabled = !busy && number.isNotBlank()) {
+                    PrimaryButton(if (busy) "جارٍ الحفظ..." else "حفظ الفاتورة وإشعار الموكل", enabled = !busy && number.isNotBlank()) {
                         busy = true
+                        val targetId = clientId.ifBlank { data.clients.first().id }
+                        val target = data.clients.firstOrNull { it.id == targetId }
+                        val invoiceNumber = number.trim()
+                        val totalValue = total.toDoubleOrNull() ?: 0.0
+                        val paidValue = paid.toDoubleOrNull() ?: 0.0
                         scope.launch {
                             runCatching {
-                                repository.createInvoice(number, clientId.ifBlank { data.clients.first().id }, total.toDoubleOrNull() ?: 0.0, paid.toDoubleOrNull() ?: 0.0, status, picked)
+                                repository.createInvoice(invoiceNumber, targetId, totalValue, paidValue, status, picked)
                             }.onSuccess {
                                 onMessage("تم حفظ الفاتورة.")
                                 if (picked != null && DriveVault.isLinked(context)) {
                                     val mirror = picked!!
                                     scope.launch(Dispatchers.IO) { DriveVault.save(context, mirror.name, mirror.mimeType, mirror.bytes) }
                                 }
+                                notifyClient(
+                                    target?.phone,
+                                    "فاتورة رقم $invoiceNumber بمبلغ ${money(totalValue)}، " +
+                                        "المدفوع ${money(paidValue)}، والمبلغ المتبقي ${money((totalValue - paidValue).coerceAtLeast(0.0))}. " +
+                                        "مكتب المحامي د.عبدالناصر النجار"
+                                )
                                 number = ""; total = ""; paid = ""; status = "unpaid"; picked = null; showAdd = false
                                 onRefresh()
                             }.onFailure { onMessage(friendlyError(it)) }
@@ -1941,9 +2417,17 @@ private fun FinanceScreen(
             }
         }
 
-        if (data.invoices.isEmpty()) EmptyState("لا توجد فواتير بعد.")
-        data.invoices.forEach { invoice ->
-            InvoiceCard(repository, invoice, true, onMessage) { paymentFor = invoice }
+        SectionTitle("الفواتير", "${invoices.size.twoDigits()} فاتورة")
+        if (invoices.isEmpty()) EmptyState("لا توجد فواتير بعد.")
+        invoices.forEach { invoice ->
+            InvoiceCard(
+                repository = repository,
+                invoice = invoice,
+                isAdmin = true,
+                onMessage = onMessage,
+                onRecordPayment = { paymentFor = invoice },
+                onEdit = { editFor = invoice }
+            )
         }
     }
 
@@ -1966,6 +2450,89 @@ private fun FinanceScreen(
             }
         )
     }
+
+    editFor?.let { invoice ->
+        InvoiceEditDialog(
+            invoice = invoice,
+            clients = data.clients,
+            onDismiss = { editFor = null },
+            onSave = { newNumber, newClientId, newTotal, newPaid, newStatus, file ->
+                scope.launch {
+                    runCatching { repository.updateInvoice(invoice.id, newNumber, newClientId, newTotal, newPaid, newStatus, file) }
+                        .onSuccess {
+                            onMessage("تم تحديث الفاتورة.")
+                            if (file != null && DriveVault.isLinked(context)) {
+                                scope.launch(Dispatchers.IO) { DriveVault.save(context, file.name, file.mimeType, file.bytes) }
+                            }
+                            editFor = null
+                            onRefresh()
+                        }
+                        .onFailure { onMessage(friendlyError(it)) }
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun InvoiceEditDialog(
+    invoice: InvoiceRecord,
+    clients: List<Profile>,
+    onDismiss: () -> Unit,
+    onSave: (String, String, Double, Double, String, PickedFile?) -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var number by remember(invoice.id) { mutableStateOf(invoice.invoiceNumber) }
+    var clientId by remember(invoice.id) { mutableStateOf(invoice.clientId) }
+    var total by remember(invoice.id) { mutableStateOf(invoice.total.toBigDecimal().stripTrailingZeros().toPlainString()) }
+    var paid by remember(invoice.id) { mutableStateOf(invoice.paid.toBigDecimal().stripTrailingZeros().toPlainString()) }
+    var status by remember(invoice.id) { mutableStateOf(invoice.status) }
+    var picked by remember(invoice.id) { mutableStateOf<PickedFile?>(null) }
+
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            scope.launch {
+                runCatching { readPickedFile(context, uri) }.onSuccess { picked = it }
+            }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تعديل الفاتورة", fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (clients.isNotEmpty()) {
+                    ChoiceField("الموكل", clients.map { it.id to (it.fullName.ifBlank { it.username.orEmpty() }) }, clientId) { clientId = it }
+                }
+                AppField(number, { number = it }, "رقم الفاتورة")
+                AppField(total, { total = it.filter { c -> c.isDigit() || c == '.' } }, "إجمالي المبلغ", KeyboardType.Number)
+                AppField(paid, { paid = it.filter { c -> c.isDigit() || c == '.' } }, "المبلغ المدفوع", KeyboardType.Number)
+                StatusChips(listOf("unpaid" to "غير مدفوعة", "partial" to "جزئية", "paid" to "مدفوعة"), status) { status = it }
+                FilePickerField(picked, onPick = { picker.launch(arrayOf("application/pdf", "image/*")) }, onClear = { picked = null })
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = number.isNotBlank(),
+                onClick = {
+                    onSave(
+                        number.trim(),
+                        clientId,
+                        total.toDoubleOrNull() ?: 0.0,
+                        paid.toDoubleOrNull() ?: 0.0,
+                        status,
+                        picked
+                    )
+                }
+            ) { Text("حفظ التعديلات", color = Gold, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء", color = Muted) } }
+    )
 }
 
 @Composable
@@ -2005,7 +2572,8 @@ private fun InvoiceCard(
     invoice: InvoiceRecord,
     isAdmin: Boolean,
     onMessage: (String) -> Unit,
-    onRecordPayment: () -> Unit
+    onRecordPayment: () -> Unit,
+    onEdit: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -2025,18 +2593,22 @@ private fun InvoiceCard(
                 if (invoice.attachmentPath != null) {
                     SecondaryButton("فتح المرفق", modifier = Modifier.weight(1f)) {
                         scope.launch {
-                            runCatching { repository.signedUrl(invoice.attachmentPath) }
-                                .onSuccess { url ->
-                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                                        .onFailure { onMessage("لا يوجد تطبيق لعرض الملف.") }
-                                }
-                                .onFailure { onMessage(friendlyError(it)) }
+                            runCatching {
+                                openStorageFile(
+                                    context, repository, invoice.attachmentPath,
+                                    invoice.attachmentName ?: "invoice-${invoice.invoiceNumber}",
+                                    invoice.attachmentMime
+                                )
+                            }.onFailure { onMessage(friendlyError(it)) }
                         }
                     }
                 }
                 if (isAdmin && invoice.status != "paid") {
                     SecondaryButton("تسجيل دفعة", modifier = Modifier.weight(1f)) { onRecordPayment() }
                 }
+            }
+            if (isAdmin && onEdit != null) {
+                SecondaryButton("تعديل الفاتورة", modifier = Modifier.fillMaxWidth()) { onEdit() }
             }
         }
     }
@@ -2452,7 +3024,7 @@ private fun ClientProfileScreen(
                 FinanceStat("الإجمالي", money(total))
             }
         }
-        if (data.invoices.isEmpty()) EmptyState("لا توجد فواتير بعد.") else data.invoices.forEach { InvoiceCard(repository, it, false, onMessage) {} }
+        if (data.invoices.isEmpty()) EmptyState("لا توجد فواتير بعد.") else data.invoices.forEach { InvoiceCard(repository, it, false, onMessage, onRecordPayment = {}) }
 
         SectionTitle("الإشعارات")
         if (data.notifications.isEmpty()) {
@@ -2573,7 +3145,12 @@ private fun friendlyError(error: Throwable): String {
         message.contains("permission denied", true) -> "ليست لديك صلاحية لهذه العملية."
         message.contains("duplicate key", true) -> "توجد قيمة مكررة (رقم قضية أو فاتورة أو مستخدم)."
         message.contains("JWT", true) -> "انتهت الجلسة، أعد تسجيل الدخول."
+        message.contains("Object not found", true) ||
+            message.contains("NoSuchKey", true) ||
+            message.contains("statusCode\":404", true) ->
+            "الملف غير موجود في مساحة التخزين أو تم حذفه. أعد رفعه ثم حاول مرة أخرى."
         message.startsWith("Supabase [401]") -> "انتهت الجلسة، أعد تسجيل الدخول."
+        message.startsWith("Supabase [404]") -> "العنصر غير موجود أو تم حذفه."
         else -> message.ifBlank { "تعذر تنفيذ العملية." }.take(200)
     }
 }
@@ -2689,6 +3266,37 @@ private suspend fun readPickedFile(context: Context, uri: Uri): PickedFile = wit
     PickedFile(bytes = bytes, name = name, mimeType = mime, size = if (size > 0) size else bytes.size.toLong())
 }
 
+/**
+ * Downloads a Storage object into the app cache and opens it through FileProvider.
+ *
+ * Supabase signed URLs point at the Storage API, and the in-app viewer/apps often
+ * receive a 404 ("Object not found" / NoSuchKey) for them, so the bytes are fetched
+ * with an authenticated request and handed to the system as a local file instead.
+ */
+private suspend fun openStorageFile(
+    context: Context,
+    repository: LawRepository,
+    path: String,
+    fileName: String?,
+    mimeType: String?
+) {
+    val bytes = withContext(Dispatchers.IO) { repository.downloadFile(path) }
+    if (bytes.isEmpty()) throw IllegalStateException("الملف غير موجود أو فارغ.")
+    val resolvedMime = mimeType?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
+    val rawName = fileName?.takeIf { it.isNotBlank() } ?: path.substringAfterLast('/')
+    val withExtension = if (rawName.contains('.')) rawName else rawName + extensionFor(resolvedMime)
+    val safeName = withExtension.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "file" }
+    val dir = File(context.cacheDir, "opened").apply { mkdirs() }
+    val file = File(dir, "${System.currentTimeMillis()}_$safeName")
+    withContext(Dispatchers.IO) { file.writeBytes(bytes) }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, resolvedMime)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, "فتح الملف").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
 private fun normalizePhone(phone: String): String {
     val trimmed = phone.trim()
     val digits = trimmed.filter { it.isDigit() || (it == '+' && trimmed.startsWith("+")) }
@@ -2739,6 +3347,9 @@ private object DriveVault {
     private const val PREFS = "najjarlaw_drive"
     private const val KEY_TREE = "tree_uri"
     private const val KEY_NAME = "folder_name"
+    private const val KEY_SYNCED = "synced_paths"
+    private const val KEY_LAST_BACKUP = "last_backup_at"
+    private const val BACKUP_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -2790,6 +3401,55 @@ private object DriveVault {
         resolver.openOutputStream(docUri)?.use { it.write(bytes) } ?: return false
         true
     }.getOrDefault(false)
+
+    /**
+     * Mirrors every file that is not yet in Drive, and writes a fresh JSON backup
+     * at most once every 24 hours. Runs after a successful admin refresh.
+     */
+    suspend fun autoSync(context: Context, repository: LawRepository, data: PortalData) {
+        if (!isLinked(context)) return
+        val prefs = prefs(context)
+        val synced = (prefs.getStringSet(KEY_SYNCED, null)?.toMutableSet() ?: mutableSetOf())
+
+        val pending = LinkedHashMap<String, Pair<String, String>>()
+        data.documents.forEach { doc ->
+            val path = doc.storagePath ?: return@forEach
+            pending.putIfAbsent(path, (doc.fileName ?: doc.title) to (doc.mimeType ?: "application/octet-stream"))
+        }
+        data.invoices.forEach { invoice ->
+            val path = invoice.attachmentPath ?: return@forEach
+            pending.putIfAbsent(path, (invoice.attachmentName ?: "invoice") to (invoice.attachmentMime ?: "application/pdf"))
+        }
+        data.consultations.forEach { consultation ->
+            val path = consultation.attachmentPath ?: return@forEach
+            pending.putIfAbsent(path, (consultation.attachmentName ?: "consultation") to (consultation.attachmentMime ?: "application/octet-stream"))
+        }
+
+        var syncedChanged = false
+        pending.forEach { (path, meta) ->
+            if (synced.contains(path)) return@forEach
+            val ok = runCatching {
+                val bytes = repository.downloadFile(path)
+                if (bytes.isEmpty()) false else save(context, meta.first, meta.second, bytes)
+            }.getOrDefault(false)
+            if (ok) {
+                synced.add(path)
+                syncedChanged = true
+            }
+        }
+        if (syncedChanged) prefs.edit().putStringSet(KEY_SYNCED, synced).apply()
+
+        val now = System.currentTimeMillis()
+        if (now - prefs.getLong(KEY_LAST_BACKUP, 0L) >= BACKUP_INTERVAL_MS) {
+            runCatching {
+                val json = repository.buildBackup()
+                val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                save(context, "najjarlaw-backup-$stamp.json", "application/json", json.toByteArray(Charsets.UTF_8))
+            }.onSuccess {
+                prefs.edit().putLong(KEY_LAST_BACKUP, now).apply()
+            }
+        }
+    }
 
     private fun safeFileName(name: String, mimeType: String): String {
         val cleaned = name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "file" }
