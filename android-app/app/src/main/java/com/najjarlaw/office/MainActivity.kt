@@ -2,12 +2,22 @@ package com.najjarlaw.office
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.provider.DocumentsContract
 import android.telephony.SmsManager
+import android.text.StaticLayout
+import android.text.TextDirectionHeuristics
+import android.text.TextPaint
+import android.text.Layout as TextLayout
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -62,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.content.FileProvider
+import androidx.core.content.res.ResourcesCompat
 import com.najjarlaw.office.data.ArchiveRecord
 import com.najjarlaw.office.data.CaseRecord
 import com.najjarlaw.office.data.ConsultationRecord
@@ -141,8 +152,9 @@ class MainActivity : ComponentActivity() {
 private fun NajjarLawRoot() {
     val context = LocalContext.current
     val client = remember { SupabaseClient(context) }
-    val repository = remember { LawRepository(client) }
     var session by remember { mutableStateOf(client.session) }
+    // One repository per signed-in account: its cache must never leak between users.
+    val repository = remember(session?.userId) { LawRepository(client, context) }
     val scope = rememberCoroutineScope()
 
     MaterialTheme(
@@ -330,13 +342,19 @@ private fun AccountGate(
     session: SupabaseSession,
     onSignOut: () -> Unit
 ) {
-    var state by remember(session.userId) { mutableStateOf(AccountState.Loading) }
-    var profile by remember(session.userId) { mutableStateOf<Profile?>(null) }
+    // Paint instantly from the persisted portal, then verify with the server.
+    var state by remember(session.userId) {
+        mutableStateOf(
+            if (repository.cachedPortal?.profile?.status == "approved") AccountState.Approved
+            else AccountState.Loading
+        )
+    }
+    var profile by remember(session.userId) { mutableStateOf(repository.cachedPortal?.profile) }
     var error by remember(session.userId) { mutableStateOf<String?>(null) }
     var reloadKey by remember(session.userId) { mutableStateOf(0) }
 
     LaunchedEffect(session.userId, reloadKey) {
-        state = AccountState.Loading
+        if (state != AccountState.Approved) state = AccountState.Loading
         error = null
         runCatching { repository.loadProfile() }
             .onSuccess {
@@ -477,11 +495,15 @@ private fun NajjarLawApp(
     var notice by remember { mutableStateOf<String?>(null) }
     var isAdmin by remember { mutableStateOf(initialProfile?.role == "admin") }
     var subScreen by remember { mutableStateOf<String?>(null) }
+    var lastRefreshAt by remember { mutableStateOf(System.currentTimeMillis()) }
     val isWide = LocalConfiguration.current.screenWidthDp >= 600
 
     suspend fun refresh() {
+        lastRefreshAt = System.currentTimeMillis()
         if (data.profile == null) loading = true
-        runCatching { repository.loadPortal() }
+        // Reuse the profile AccountGate just fetched instead of requesting it twice.
+        val knownProfile = if (data.profile == null) initialProfile else null
+        runCatching { repository.loadPortal(prefetchedProfile = knownProfile) }
             .onSuccess { fresh ->
                 data = fresh
                 isAdmin = fresh.profile?.role == "admin"
@@ -498,6 +520,15 @@ private fun NajjarLawApp(
     fun showNotice(text: String) { notice = text }
 
     LaunchedEffect(Unit) { refresh() }
+
+    // Pull fresh data when moving around the app, at most once a minute.
+    LaunchedEffect(selected, subScreen) {
+        if (subScreen == null && data.profile != null &&
+            System.currentTimeMillis() - lastRefreshAt > 60_000
+        ) {
+            refresh()
+        }
+    }
 
     val tabs = if (isAdmin) {
         listOf(Tab.Home, Tab.Cases, Tab.Clients, Tab.Documents, Tab.More)
@@ -865,7 +896,7 @@ private fun AboutScreen(onBack: () -> Unit) {
                         openExternal(context, "https://t.me/+967771421919")
                     }
                 }
-                Text("الإصدار 1.4", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
+                Text("الإصدار 1.5", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
             }
         }
     }
@@ -2332,17 +2363,6 @@ private fun FinanceScreen(
         }
     }
 
-    fun shareStatement() {
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, statementText())
-            putExtra(Intent.EXTRA_SUBJECT, "كشف مالي — مكتب المحامي د.عبدالناصر النجار")
-        }
-        runCatching {
-            context.startActivity(Intent.createChooser(intent, "إرسال الكشف المالي").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.onFailure { onMessage("لا يوجد تطبيق لمشاركة الكشف.") }
-    }
-
     val totalAll = invoices.sumOf { it.total }
     val paidAll = invoices.sumOf { it.paid }
     val remainingAll = (totalAll - paidAll).coerceAtLeast(0.0)
@@ -2362,7 +2382,17 @@ private fun FinanceScreen(
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton("كشف مالي", modifier = Modifier.weight(1f)) { shareStatement() }
+            SecondaryButton("تصدير كشف PDF", modifier = Modifier.weight(1f)) {
+                scope.launch {
+                    exportStatement(
+                        context = context,
+                        clientName = focusClient?.fullName,
+                        clients = data.clients,
+                        invoices = invoices,
+                        onMessage = onMessage
+                    )
+                }
+            }
             val phone = focusClient?.phone
             if (!phone.isNullOrBlank()) {
                 SecondaryButton("إرسال الكشف SMS", modifier = Modifier.weight(1f)) {
@@ -2994,9 +3024,15 @@ private fun ClientProfileScreen(
     onMessage: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val profile = data.profile
-    val total = data.invoices.sumOf { it.total }
-    val paid = data.invoices.sumOf { it.paid }
+    // RLS already limits invoices to the signed-in client; filter explicitly as well.
+    val myInvoices = remember(data.invoices, profile?.id) {
+        if (profile == null) data.invoices else data.invoices.filter { it.clientId == profile.id }
+    }
+    val total = myInvoices.sumOf { it.total }
+    val paid = myInvoices.sumOf { it.paid }
     val remaining = (total - paid).coerceAtLeast(0.0)
 
     PageColumn {
@@ -3024,7 +3060,21 @@ private fun ClientProfileScreen(
                 FinanceStat("الإجمالي", money(total))
             }
         }
-        if (data.invoices.isEmpty()) EmptyState("لا توجد فواتير بعد.") else data.invoices.forEach { InvoiceCard(repository, it, false, onMessage, onRecordPayment = {}) }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            SecondaryButton("كشف حسابي PDF", modifier = Modifier.weight(1f)) {
+                scope.launch {
+                    exportStatement(
+                        context = context,
+                        clientName = profile?.fullName,
+                        clients = listOfNotNull(profile),
+                        invoices = myInvoices,
+                        onMessage = onMessage
+                    )
+                }
+            }
+            SecondaryButton("تحديث البيانات", modifier = Modifier.weight(1f)) { onRefresh() }
+        }
+        if (myInvoices.isEmpty()) EmptyState("لا توجد فواتير بعد.") else myInvoices.forEach { InvoiceCard(repository, it, false, onMessage, onRecordPayment = {}) }
 
         SectionTitle("الإشعارات")
         if (data.notifications.isEmpty()) {
@@ -3295,6 +3345,291 @@ private suspend fun openStorageFile(
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(Intent.createChooser(intent, "فتح الملف").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+/**
+ * Builds a branded A4 PDF statement and opens the share sheet so it can be
+ * saved to Google Drive, sent on WhatsApp, or printed.
+ */
+private suspend fun exportStatement(
+    context: Context,
+    clientName: String?,
+    clients: List<Profile>,
+    invoices: List<InvoiceRecord>,
+    onMessage: (String) -> Unit
+) = withContext(Dispatchers.IO) {
+    try {
+        val file = buildStatementPdf(context, clientName, clients, invoices)
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "application/pdf"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            putExtra(Intent.EXTRA_SUBJECT, "كشف حساب مالي — مكتب المحامي د.عبدالناصر النجار")
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(
+            Intent.createChooser(intent, "حفظ أو مشاركة كشف الحساب")
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        withContext(Dispatchers.Main) { onMessage("تم إنشاء كشف الحساب PDF.") }
+    } catch (e: Exception) {
+        withContext(Dispatchers.Main) { onMessage(friendlyError(e)) }
+    }
+}
+
+private fun buildStatementPdf(
+    context: Context,
+    clientName: String?,
+    clients: List<Profile>,
+    invoices: List<InvoiceRecord>
+): File {
+    val pdf = StatementPdf(context)
+    pdf.header()
+
+    val nameById = LinkedHashMap<String, String>()
+    clients.forEach { nameById[it.id] = it.fullName.ifBlank { it.username.orEmpty() } }
+    invoices.forEach { invoice ->
+        if (!invoice.clientName.isNullOrBlank()) nameById.putIfAbsent(invoice.clientId, invoice.clientName)
+    }
+
+    val grouped = invoices.groupBy { it.clientId }
+    if (grouped.isEmpty()) {
+        pdf.paragraph("لا توجد فواتير مسجلة حتى الآن.", 11f, color = 0xFF5E6167.toInt())
+    }
+    grouped.forEach { (clientId, list) ->
+        val name = if (grouped.size == 1 && !clientName.isNullOrBlank()) {
+            clientName
+        } else {
+            nameById[clientId] ?: "موكل"
+        }
+        pdf.clientSection(name, list)
+    }
+
+    val total = invoices.sumOf { it.total }
+    val paid = invoices.sumOf { it.paid }
+    pdf.totalsBlock(total, paid, (total - paid).coerceAtLeast(0.0))
+
+    val balances = LinkedHashMap<String, Double>()
+    grouped.forEach { (clientId, list) ->
+        val name = nameById[clientId] ?: "موكل"
+        balances[name] = (balances[name] ?: 0.0) + list.sumOf { (it.total - it.paid).coerceAtLeast(0.0) }
+    }
+    pdf.balancesList(balances)
+
+    return pdf.writeToFile(File(context.cacheDir, "opened"))
+}
+
+/**
+ * Tiny A4 PDF writer for the branded financial statement.
+ *
+ * Text goes through StaticLayout with an RTL text direction so Arabic is
+ * shaped and ordered correctly (raw Canvas.drawText would not be).
+ */
+private class StatementPdf(private val context: Context) {
+    val document = PdfDocument()
+    private val pageWidth = 595
+    private val pageHeight = 842
+    private val margin = 36f
+    private val footerSpace = 46f
+    private val contentWidth = (pageWidth - margin * 2).toInt()
+
+    private var pageNo = 0
+    private var page: PdfDocument.Page? = null
+    private var canvas: Canvas? = null
+    private var y = 0f
+
+    private val regular: Typeface =
+        ResourcesCompat.getFont(context, R.font.cairo_600) ?: Typeface.DEFAULT
+    private val boldFace: Typeface =
+        ResourcesCompat.getFont(context, R.font.cairo_700) ?: Typeface.DEFAULT_BOLD
+
+    private val ink = 0xFF1F2126.toInt()
+    private val mutedInk = 0xFF5E6167.toInt()
+    private val goldInk = 0xFF8A6A1F.toInt()
+    private val line = 0xFFD9D4C7.toInt()
+    private val headerBg = 0xFFF3EDDD.toInt()
+    private val goldBg = 0xFFF7F0DE.toInt()
+
+    private fun startPage() {
+        pageNo++
+        page = document.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNo).create())
+        canvas = page?.canvas
+        y = margin
+    }
+
+    private fun ensure(space: Float) {
+        if (canvas == null) {
+            startPage()
+            return
+        }
+        if (y + space > pageHeight - margin - footerSpace) {
+            closePage()
+            startPage()
+        }
+    }
+
+    private fun closePage() {
+        val current = page ?: return
+        val footerY = pageHeight - margin - 18f
+        drawOn(current.canvas, "مكتب المحامي د.عبدالناصر النجار · واتساب 734840710 · تليقرام 771421919", 8f, regular, mutedInk, TextLayout.Alignment.ALIGN_CENTER, footerY)
+        drawOn(current.canvas, "صفحة $pageNo", 7.5f, regular, mutedInk, TextLayout.Alignment.ALIGN_CENTER, footerY + 10f)
+        document.finishPage(current)
+        page = null
+        canvas = null
+    }
+
+    private fun drawOn(
+        target: Canvas,
+        text: String,
+        size: Float,
+        tf: Typeface,
+        color: Int,
+        align: TextLayout.Alignment = TextLayout.Alignment.ALIGN_NORMAL,
+        atY: Float,
+        width: Int = contentWidth,
+        x: Float = margin
+    ) {
+        val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+            textSize = size
+            typeface = tf
+            this.color = color
+        }
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
+            .setAlignment(align)
+            .setTextDirection(TextDirectionHeuristics.RTL)
+            .setIncludePad(false)
+            .build()
+        target.save()
+        target.translate(x, atY)
+        layout.draw(target)
+        target.restore()
+    }
+
+    fun paragraph(
+        text: String,
+        size: Float,
+        isBold: Boolean = false,
+        color: Int = ink,
+        align: TextLayout.Alignment = TextLayout.Alignment.ALIGN_NORMAL,
+        leading: Float = 3f,
+        inset: Float = 0f
+    ) {
+        val tf = if (isBold) boldFace else regular
+        val paint = TextPaint(TextPaint.ANTI_ALIAS_FLAG).apply {
+            textSize = size
+            typeface = tf
+        }
+        val width = (contentWidth - inset * 2).toInt()
+        val layout = StaticLayout.Builder.obtain(text, 0, text.length, paint, width)
+            .setAlignment(align)
+            .setTextDirection(TextDirectionHeuristics.RTL)
+            .setIncludePad(false)
+            .build()
+        ensure(layout.height + leading)
+        canvas!!.save()
+        canvas!!.translate(margin + inset, y)
+        layout.draw(canvas!!)
+        canvas!!.restore()
+        y += layout.height + leading
+    }
+
+    private fun divider() {
+        ensure(10f)
+        val paint = Paint().apply {
+            this.color = line
+            strokeWidth = 0.8f
+        }
+        canvas!!.drawLine(margin, y, margin + contentWidth, y, paint)
+        y += 9f
+    }
+
+    fun header() {
+        startPage()
+        val logo = runCatching { BitmapFactory.decodeResource(context.resources, R.drawable.logo) }.getOrNull()
+        if (logo != null) {
+            val logoHeight = 58f
+            val logoWidth = logoHeight * logo.width / logo.height
+            val scaled = Bitmap.createScaledBitmap(logo, logoWidth.toInt(), logoHeight.toInt(), true)
+            canvas!!.drawBitmap(scaled, (pageWidth - logoWidth) / 2f, y, null)
+            y += logoHeight + 6f
+        }
+        paragraph(OFFICE_NAME, 16f, isBold = true, align = TextLayout.Alignment.ALIGN_CENTER, leading = 2f)
+        paragraph(OFFICE_NAME_EN, 9f, color = goldInk, align = TextLayout.Alignment.ALIGN_CENTER, leading = 8f)
+        divider()
+        paragraph("كشف حساب مالي تفصيلي", 13.5f, isBold = true, align = TextLayout.Alignment.ALIGN_CENTER, leading = 2f)
+        val stamp = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(Date())
+        paragraph("تاريخ التصدير: $stamp", 9f, color = mutedInk, align = TextLayout.Alignment.ALIGN_CENTER, leading = 6f)
+    }
+
+    fun clientSection(name: String, list: List<InvoiceRecord>) {
+        ensure(52f)
+        y += 6f
+        val barHeight = 21f
+        val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = headerBg }
+        canvas!!.drawRoundRect(margin, y, margin + contentWidth, y + barHeight, 6f, 6f, barPaint)
+        drawOn(
+            canvas!!, "الموكل: $name", 10.5f, boldFace, ink,
+            TextLayout.Alignment.ALIGN_NORMAL, y + 4f,
+            width = contentWidth - 16, x = margin + 8f
+        )
+        y += barHeight + 5f
+
+        list.forEach { invoice ->
+            val remaining = (invoice.total - invoice.paid).coerceAtLeast(0.0)
+            val date = invoice.issueDate?.takeIf { it.isNotBlank() }?.let { " · $it" }.orEmpty()
+            paragraph("فاتورة ${invoice.invoiceNumber}$date", 9.5f, isBold = true, leading = 1f)
+            paragraph(
+                "الإجمالي: ${money(invoice.total)}     المدفوع: ${money(invoice.paid)}     " +
+                    "المتبقي: ${money(remaining)}     الحالة: ${statusLabel(invoice.status)}",
+                9f, color = mutedInk, leading = 2f
+            )
+        }
+        val total = list.sumOf { it.total }
+        val paid = list.sumOf { it.paid }
+        paragraph(
+            "إجمالي الموكل: ${money(total)} · المدفوع: ${money(paid)} · " +
+                "المتبقي: ${money((total - paid).coerceAtLeast(0.0))}",
+            9.5f, isBold = true, color = goldInk, leading = 4f
+        )
+    }
+
+    fun totalsBlock(total: Double, paid: Double, remaining: Double) {
+        ensure(140f)
+        y += 8f
+        val boxHeight = 74f
+        val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = goldBg }
+        canvas!!.drawRoundRect(margin, y, margin + contentWidth, y + boxHeight, 8f, 8f, boxPaint)
+        val top = y
+        y += 8f
+        paragraph("إجمالي المستحقات: ${money(total)}", 10.5f, isBold = true, inset = 14f, leading = 2f)
+        paragraph("إجمالي المدفوع: ${money(paid)}", 10.5f, isBold = true, inset = 14f, leading = 2f)
+        paragraph("إجمالي المتبقي: ${money(remaining)}", 11.5f, isBold = true, color = goldInk, inset = 14f, leading = 2f)
+        y = top + boxHeight + 8f
+    }
+
+    fun balancesList(balances: Map<String, Double>) {
+        ensure(60f)
+        y += 6f
+        paragraph("ملخص أرصدة الموكلين", 12f, isBold = true, align = TextLayout.Alignment.ALIGN_CENTER, leading = 3f)
+        divider()
+        if (balances.isEmpty()) {
+            paragraph("لا توجد أرصدة مستحقة.", 9.5f, color = mutedInk)
+        }
+        balances.entries.sortedByDescending { it.value }.forEach { (name, remaining) ->
+            ensure(18f)
+            paragraph("$name  —  المتبقي: ${money(remaining)}", 10f, leading = 2f)
+        }
+    }
+
+    fun writeToFile(directory: File): File {
+        closePage()
+        directory.mkdirs()
+        val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+        val file = File(directory, "statement-$stamp.pdf")
+        file.outputStream().use { document.writeTo(it) }
+        document.close()
+        return file
+    }
 }
 
 private fun normalizePhone(phone: String): String {

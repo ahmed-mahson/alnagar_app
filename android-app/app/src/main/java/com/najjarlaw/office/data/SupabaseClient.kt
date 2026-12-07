@@ -318,25 +318,36 @@ class SupabaseClient(context: Context) {
     /**
      * Exchanges the stored refresh token for a new access token. Called
      * automatically when PostgREST answers 401 (expired access token).
+     *
+     * Supabase rotates refresh tokens on every use, so parallel requests that
+     * all hit 401 must refresh only once: a lock serializes them and each caller
+     * checks whether another request already replaced the token it used.
      */
-    private fun refreshSession(): Boolean {
-        val current = session ?: return false
-        if (current.refreshToken.isBlank()) return false
-        return try {
-            val payload = JSONObject().put("refresh_token", current.refreshToken).toString()
-            val response = request(
-                method = "POST",
-                path = "/auth/v1/token?grant_type=refresh_token",
-                body = payload,
-                authenticated = false,
-                prefer = null,
-                allowRefresh = false
-            )
-            persist(parseSession(JSONObject(response)))
-            true
-        } catch (e: Exception) {
-            clearSession()
-            false
+    private val refreshLock = Any()
+
+    private fun refreshSession(staleAccessToken: String?): Boolean {
+        synchronized(refreshLock) {
+            val current = session ?: return false
+            // Another request refreshed the session while this one was waiting.
+            if (staleAccessToken != null && current.accessToken != staleAccessToken) return true
+            if (current.refreshToken.isBlank()) return false
+            return try {
+                val payload = JSONObject().put("refresh_token", current.refreshToken).toString()
+                val response = request(
+                    method = "POST",
+                    path = "/auth/v1/token?grant_type=refresh_token",
+                    body = payload,
+                    authenticated = false,
+                    prefer = null,
+                    allowRefresh = false
+                )
+                persist(parseSession(JSONObject(response)))
+                true
+            } catch (e: Exception) {
+                // Only drop the session if nobody else refreshed it meanwhile.
+                if (session?.refreshToken == current.refreshToken) clearSession()
+                false
+            }
         }
     }
 
@@ -349,14 +360,14 @@ class SupabaseClient(context: Context) {
         allowRefresh: Boolean = true,
         extraHeaders: Map<String, String> = emptyMap()
     ): String {
+        val bearer =
+            if (authenticated) session?.accessToken ?: SupabaseConfig.PUBLISHABLE_KEY
+            else SupabaseConfig.PUBLISHABLE_KEY
         val connection = (URL(SupabaseConfig.URL + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
             readTimeout = 30_000
             setRequestProperty("apikey", SupabaseConfig.PUBLISHABLE_KEY)
-            val bearer =
-                if (authenticated) session?.accessToken ?: SupabaseConfig.PUBLISHABLE_KEY
-                else SupabaseConfig.PUBLISHABLE_KEY
             setRequestProperty("Authorization", "Bearer $bearer")
             setRequestProperty("Accept", "application/json")
             if (prefer != null) setRequestProperty("Prefer", prefer)
@@ -376,7 +387,7 @@ class SupabaseClient(context: Context) {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code == 401 && authenticated && allowRefresh && refreshSession()) {
+            if (code == 401 && authenticated && allowRefresh && refreshSession(bearer)) {
                 connection.disconnect()
                 return request(method, path, body, authenticated, prefer, allowRefresh = false, extraHeaders = extraHeaders)
             }
@@ -397,12 +408,12 @@ class SupabaseClient(context: Context) {
         allowRefresh: Boolean = true,
         extraHeaders: Map<String, String> = emptyMap()
     ): String {
+        val bearer = session?.accessToken ?: SupabaseConfig.PUBLISHABLE_KEY
         val connection = (URL(SupabaseConfig.URL + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 20_000
             readTimeout = 120_000
             setRequestProperty("apikey", SupabaseConfig.PUBLISHABLE_KEY)
-            val bearer = session?.accessToken ?: SupabaseConfig.PUBLISHABLE_KEY
             setRequestProperty("Authorization", "Bearer $bearer")
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Content-Type", contentType)
@@ -416,7 +427,7 @@ class SupabaseClient(context: Context) {
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code == 401 && allowRefresh && refreshSession()) {
+            if (code == 401 && allowRefresh && refreshSession(bearer)) {
                 connection.disconnect()
                 return requestBytes(method, path, bytes, contentType, allowRefresh = false, extraHeaders = extraHeaders)
             }

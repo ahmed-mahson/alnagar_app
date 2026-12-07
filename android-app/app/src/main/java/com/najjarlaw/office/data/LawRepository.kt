@@ -1,5 +1,6 @@
 package com.najjarlaw.office.data
 
+import android.content.Context
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import org.json.JSONArray
@@ -7,16 +8,27 @@ import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
-class LawRepository(private val client: SupabaseClient) {
+class LawRepository(private val client: SupabaseClient, context: Context? = null) {
 
     private val uid: String? get() = client.session?.userId
+
+    /** Persists the last portal per user so the app opens instantly on the next launch. */
+    private val cachePrefs =
+        context?.applicationContext?.getSharedPreferences("najjarlaw_portal_cache", Context.MODE_PRIVATE)
 
     /** Last successfully loaded portal, used to paint the UI instantly on the next launch. */
     @Volatile
     var cachedPortal: PortalData? = null
         private set
 
-    suspend fun loadPortal(): PortalData = coroutineScope {
+    /** Raw profile JSON from the most recent load, kept for the disk cache. */
+    private var lastProfileJson: String? = null
+
+    init {
+        cachedPortal = readCachedPortal()
+    }
+
+    suspend fun loadPortal(prefetchedProfile: Profile? = null): PortalData = coroutineScope {
         val connected = AtomicBoolean(true)
 
         suspend fun <T> safe(block: suspend () -> T, fallback: T): T = try {
@@ -26,7 +38,7 @@ class LawRepository(private val client: SupabaseClient) {
             fallback
         }
 
-        val profile = safe({ loadProfile() }, null)
+        val profile = prefetchedProfile ?: safe({ loadProfile() }, null)
         val isAdmin = profile?.role == "admin"
 
         // Fetch every table in parallel; only the mapping step depends on the client names.
@@ -88,16 +100,68 @@ class LawRepository(private val client: SupabaseClient) {
             notifications = notificationsJson.mapObjects(::parseNotification),
             connected = connected.get()
         )
-        if (result.profile != null) cachedPortal = result
+        if (result.profile != null) {
+            cachedPortal = result
+            saveCachedPortal(clientsJson, casesJson, hearingsJson, documentsJson, invoicesJson, consultationsJson, notificationsJson)
+        }
         result
+    }
+
+    private fun saveCachedPortal(
+        clientsJson: JSONArray,
+        casesJson: JSONArray,
+        hearingsJson: JSONArray,
+        documentsJson: JSONArray,
+        invoicesJson: JSONArray,
+        consultationsJson: JSONArray,
+        notificationsJson: JSONArray
+    ) {
+        val prefs = cachePrefs ?: return
+        val userId = uid ?: return
+        val profileJson = lastProfileJson ?: return
+        prefs.edit()
+            .putString("u_${userId}_profile", profileJson)
+            .putString("u_${userId}_clients", clientsJson.toString())
+            .putString("u_${userId}_cases", casesJson.toString())
+            .putString("u_${userId}_hearings", hearingsJson.toString())
+            .putString("u_${userId}_documents", documentsJson.toString())
+            .putString("u_${userId}_invoices", invoicesJson.toString())
+            .putString("u_${userId}_consultations", consultationsJson.toString())
+            .putString("u_${userId}_notifications", notificationsJson.toString())
+            .apply()
+    }
+
+    private fun readCachedPortal(): PortalData? {
+        val prefs = cachePrefs ?: return null
+        val userId = uid ?: return null
+        val profileJson = prefs.getString("u_${userId}_profile", null) ?: return null
+        return runCatching {
+            val profile = parseProfile(JSONObject(profileJson))
+            val clients = JSONArray(prefs.getString("u_${userId}_clients", "[]")).mapObjects(::parseProfile)
+            val names = HashMap<String, String>()
+            clients.forEach { names[it.id] = it.fullName.ifBlank { it.username.orEmpty() } }
+            names[profile.id] = profile.fullName.ifBlank { profile.username.orEmpty() }
+            PortalData(
+                profile = profile,
+                cases = JSONArray(prefs.getString("u_${userId}_cases", "[]")).mapObjects { parseCase(it, names) },
+                hearings = JSONArray(prefs.getString("u_${userId}_hearings", "[]")).mapObjects(::parseHearing),
+                documents = JSONArray(prefs.getString("u_${userId}_documents", "[]")).mapObjects { parseDocument(it, names) },
+                invoices = JSONArray(prefs.getString("u_${userId}_invoices", "[]")).mapObjects { parseInvoice(it, names) },
+                consultations = JSONArray(prefs.getString("u_${userId}_consultations", "[]")).mapObjects { parseConsultation(it, names) },
+                clients = clients,
+                notifications = JSONArray(prefs.getString("u_${userId}_notifications", "[]")).mapObjects(::parseNotification),
+                connected = true
+            )
+        }.getOrNull()
     }
 
     /** Loads only the signed-in user's profile (used to check approval status). */
     suspend fun loadProfile(): Profile? {
         val userId = client.session?.userId ?: return null
-        return client.select("profiles", "select=*&id=eq.$userId&limit=1")
-            .optJSONObject(0)
-            ?.let(::parseProfile)
+        val json = client.select("profiles", "select=*&id=eq.$userId&limit=1").optJSONObject(0)
+            ?: return null
+        lastProfileJson = json.toString()
+        return parseProfile(json)
     }
 
     suspend fun requestConsultation(
