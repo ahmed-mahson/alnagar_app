@@ -2,58 +2,77 @@ package com.najjarlaw.office.data
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.UUID
 
 class LawRepository(private val client: SupabaseClient) {
 
+    private val uid: String? get() = client.session?.userId
+
     suspend fun loadPortal(): PortalData {
         var connected = true
+        fun fail() { connected = false }
 
         val profile = try {
-            val userId = client.session?.userId
-            val query = if (userId != null) {
-                "select=*&id=eq.$userId&limit=1"
-            } else {
-                "select=*&limit=1"
-            }
-            client.select("profiles", query)
-                .optJSONObject(0)
-                ?.let(::parseProfile)
+            loadProfile()
         } catch (e: Exception) {
-            connected = false
-            null
+            fail(); null
+        }
+        val isAdmin = profile?.role == "admin"
+
+        val clients = try {
+            if (isAdmin) {
+                client.select("profiles", "select=*&role=eq.client&order=created_at.desc&limit=500")
+                    .mapObjects(::parseProfile)
+            } else {
+                emptyList()
+            }
+        } catch (e: Exception) {
+            fail(); emptyList()
         }
 
+        val nameById = HashMap<String, String>()
+        clients.forEach { nameById[it.id] = it.fullName.ifBlank { it.username.orEmpty() } }
+        profile?.let { nameById[it.id] = it.fullName.ifBlank { it.username.orEmpty() } }
+
         val cases = try {
-            client.select("cases", "select=*&order=created_at.desc&limit=50")
-                .mapObjects(::parseCase)
+            client.select("cases", "select=*&order=created_at.desc&limit=300")
+                .mapObjects { parseCase(it, nameById) }
         } catch (e: Exception) {
-            connected = false
-            emptyList()
+            fail(); emptyList()
         }
 
         val hearings = try {
-            client.select("hearings", "select=*,cases(title)&order=scheduled_at.asc&limit=50")
+            client.select("hearings", "select=*,cases(title)&order=scheduled_at.asc&limit=300")
                 .mapObjects(::parseHearing)
         } catch (e: Exception) {
-            connected = false
-            emptyList()
+            fail(); emptyList()
         }
 
         val documents = try {
-            client.select(
-                "documents",
-                "select=*&is_archived=eq.false&order=created_at.desc&limit=50"
-            ).mapObjects(::parseDocument)
+            client.select("documents", "select=*&is_archived=eq.false&order=created_at.desc&limit=300")
+                .mapObjects { parseDocument(it, nameById) }
         } catch (e: Exception) {
-            connected = false
-            emptyList()
+            fail(); emptyList()
         }
 
         val invoices = try {
-            client.select("invoices", "select=*&order=created_at.desc&limit=50")
-                .mapObjects(::parseInvoice)
+            client.select("invoices", "select=*&order=created_at.desc&limit=300")
+                .mapObjects { parseInvoice(it, nameById) }
         } catch (e: Exception) {
-            connected = false
+            fail(); emptyList()
+        }
+
+        val consultations = try {
+            client.select("consultations", "select=*&order=created_at.desc&limit=200")
+                .mapObjects { parseConsultation(it, nameById) }
+        } catch (e: Exception) {
+            fail(); emptyList()
+        }
+
+        val notifications = try {
+            client.select("notifications", "select=*&order=created_at.desc&limit=50")
+                .mapObjects(::parseNotification)
+        } catch (e: Exception) {
             emptyList()
         }
 
@@ -63,6 +82,9 @@ class LawRepository(private val client: SupabaseClient) {
             hearings = hearings,
             documents = documents,
             invoices = invoices,
+            consultations = consultations,
+            clients = clients,
+            notifications = notifications,
             connected = connected
         )
     }
@@ -76,30 +98,49 @@ class LawRepository(private val client: SupabaseClient) {
     }
 
     suspend fun requestConsultation(mode: String, subject: String, details: String): Boolean {
-        val userId = client.session?.userId ?: return false
+        val userId = uid ?: return false
         val payload = JSONObject()
             .put("client_id", userId)
             .put("mode", mode)
-            .put("subject", subject)
+            .put("subject", subject.ifBlank { "استشارة" })
             .put("details", details)
             .put("status", "requested")
         client.insert("consultations", payload)
         return true
     }
 
+    suspend fun updateConsultationStatus(id: String, status: String) {
+        client.update(
+            "consultations",
+            "id=eq.$id",
+            JSONObject().put("status", status)
+        )
+    }
+
     suspend fun createCase(
         caseNumber: String,
         title: String,
         court: String,
-        status: String
+        status: String,
+        clientId: String,
+        caseType: String,
+        description: String,
+        judge: String,
+        progress: Int
     ): Boolean {
-        val userId = client.session?.userId ?: return false
+        val userId = uid ?: return false
+        if (clientId.isBlank()) throw IllegalStateException("CLIENT_REQUIRED")
         val payload = JSONObject()
             .put("case_number", caseNumber.trim())
             .put("title", title.trim())
             .put("court", court.trim().ifBlank { JSONObject.NULL })
+            .put("judge", judge.trim().ifBlank { JSONObject.NULL })
+            .put("description", description.trim().ifBlank { JSONObject.NULL })
             .put("status", status)
-            .put("client_id", userId)
+            .put("case_type", caseType)
+            .put("progress", progress.coerceIn(0, 100))
+            .put("client_id", clientId)
+            .put("lead_lawyer_id", userId)
             .put("created_by", userId)
         client.insert("cases", payload)
         return true
@@ -109,49 +150,119 @@ class LawRepository(private val client: SupabaseClient) {
         caseId: String,
         scheduledAt: String,
         courtroom: String,
-        purpose: String
+        purpose: String,
+        judge: String,
+        outcome: String
     ): Boolean {
         val payload = JSONObject()
             .put("case_id", caseId)
             .put("scheduled_at", scheduledAt)
             .put("courtroom", courtroom.trim().ifBlank { JSONObject.NULL })
+            .put("judge", judge.trim().ifBlank { JSONObject.NULL })
             .put("purpose", purpose.trim().ifBlank { JSONObject.NULL })
+            .put("outcome", outcome.trim().ifBlank { JSONObject.NULL })
             .put("status", "scheduled")
         client.insert("hearings", payload)
+        runCatching {
+            client.update("cases", "id=eq.$caseId", JSONObject().put("next_hearing_at", scheduledAt))
+        }
         return true
+    }
+
+    suspend fun updateHearingOutcome(hearingId: String, outcome: String, nextSteps: String, status: String) {
+        client.update(
+            "hearings",
+            "id=eq.$hearingId",
+            JSONObject()
+                .put("outcome", outcome.trim().ifBlank { JSONObject.NULL })
+                .put("next_steps", nextSteps.trim().ifBlank { JSONObject.NULL })
+                .put("status", status)
+        )
     }
 
     suspend fun createDocument(
         title: String,
         category: String,
-        mimeType: String? = null
+        caseId: String?,
+        targetClientId: String?,
+        direction: String,
+        file: PickedFile?
     ): Boolean {
-        val userId = client.session?.userId ?: return false
+        val userId = uid ?: return false
+        val owner = targetClientId?.takeIf { it.isNotBlank() } ?: userId
         val payload = JSONObject()
-            .put("owner_id", userId)
+            .put("owner_id", owner)
+            .put("client_id", owner)
             .put("title", title.trim())
             .put("category", category)
-            .put("mime_type", mimeType?.ifBlank { null } ?: JSONObject.NULL)
+            .put("direction", direction)
             .put("created_by", userId)
+            .put("uploaded_by", userId)
+        if (!caseId.isNullOrBlank()) payload.put("case_id", caseId) else payload.put("case_id", JSONObject.NULL)
+
+        if (file != null) {
+            val path = "${owner}/${UUID.randomUUID()}_${sanitizeFileName(file.name)}"
+            client.uploadObject(path, file.bytes, file.mimeType.ifBlank { "application/octet-stream" })
+            payload.put("storage_path", path)
+            payload.put("file_name", file.name)
+            payload.put("mime_type", file.mimeType.ifBlank { "application/octet-stream" })
+            payload.put("size_bytes", file.size)
+        } else {
+            payload.put("mime_type", JSONObject.NULL)
+        }
         client.insert("documents", payload)
         return true
     }
 
     suspend fun createInvoice(
         invoiceNumber: String,
+        clientId: String,
         totalAmount: Double,
         paidAmount: Double,
-        status: String
+        status: String,
+        attachment: PickedFile?
     ): Boolean {
-        val userId = client.session?.userId ?: return false
+        if (clientId.isBlank()) throw IllegalStateException("CLIENT_REQUIRED")
         val payload = JSONObject()
             .put("invoice_number", invoiceNumber.trim())
-            .put("client_id", userId)
+            .put("client_id", clientId)
             .put("total_amount", totalAmount)
             .put("paid_amount", paidAmount)
             .put("status", status)
+        if (attachment != null) {
+            val path = "$clientId/${UUID.randomUUID()}_${sanitizeFileName(attachment.name)}"
+            client.uploadObject(path, attachment.bytes, attachment.mimeType.ifBlank { "application/octet-stream" })
+            payload.put("attachment_path", path)
+            payload.put("attachment_name", attachment.name)
+            payload.put("attachment_mime", attachment.mimeType.ifBlank { "application/octet-stream" })
+            payload.put("attachment_size", attachment.size)
+        }
         client.insert("invoices", payload)
         return true
+    }
+
+    suspend fun recordPayment(
+        invoiceId: String,
+        amount: Double,
+        method: String,
+        reference: String
+    ): PaymentResult {
+        val text = client.rpc(
+            "record_payment",
+            JSONObject()
+                .put("p_invoice_id", invoiceId)
+                .put("p_amount", amount)
+                .put("p_method", method)
+                .put("p_reference", reference)
+        )
+        val json = JSONObject(text.ifBlank { "{}" })
+        return PaymentResult(
+            paid = json.optDouble("paid", 0.0),
+            remaining = json.optDouble("remaining", 0.0),
+            status = json.optString("status", "partial"),
+            clientId = json.optString("client_id").ifBlank { null },
+            clientPhone = json.optString("client_phone").ifBlank { null }
+        )
     }
 
     suspend fun archiveDocument(documentId: String, reason: String) {
@@ -161,6 +272,23 @@ class LawRepository(private val client: SupabaseClient) {
                 .put("p_document_id", documentId)
                 .put("p_reason", reason)
         )
+    }
+
+    suspend fun archiveCase(caseId: String, reason: String) {
+        client.rpc(
+            "archive_case",
+            JSONObject()
+                .put("p_case_id", caseId)
+                .put("p_reason", reason)
+        )
+    }
+
+    suspend fun listArchive(): List<ArchiveRecord> =
+        client.select("archive_records", "select=*&order=archived_at.desc&limit=200")
+            .mapObjects(::parseArchive)
+
+    suspend fun restoreArchive(archiveId: String) {
+        client.rpc("restore_archive", JSONObject().put("p_archive_id", archiveId))
     }
 
     /** Admin only: all accounts, newest first. */
@@ -186,6 +314,50 @@ class LawRepository(private val client: SupabaseClient) {
         )
     }
 
+    /** Admin only: create an already-approved client account. Returns the new user id. */
+    suspend fun adminCreateClient(
+        fullName: String,
+        username: String,
+        phone: String,
+        password: String
+    ): String {
+        val text = client.rpc(
+            "admin_create_client",
+            JSONObject()
+                .put("p_full_name", fullName.trim())
+                .put("p_username", username.trim())
+                .put("p_phone", phone.trim())
+                .put("p_password", password)
+        )
+        return JSONObject(text.ifBlank { "{}" }).optString("user_id")
+    }
+
+    /** Admin only: edit a client profile. */
+    suspend fun adminUpdateClient(
+        userId: String,
+        fullName: String,
+        username: String,
+        phone: String,
+        clientCode: String,
+        notes: String
+    ) {
+        client.rpc(
+            "admin_update_client",
+            JSONObject()
+                .put("p_target", userId)
+                .put("p_full_name", fullName.trim())
+                .put("p_username", username.trim())
+                .put("p_phone", phone.trim())
+                .put("p_client_code", clientCode.trim())
+                .put("p_notes", notes.trim())
+        )
+    }
+
+    /** Admin only: delete a client that has no records. */
+    suspend fun adminDeleteClient(userId: String) {
+        client.rpc("admin_delete_client", JSONObject().put("p_target", userId))
+    }
+
     suspend fun updateMyProfile(fullName: String, username: String, phone: String) {
         val payload = JSONObject()
         if (fullName.isNotBlank()) payload.put("p_full_name", fullName.trim())
@@ -198,6 +370,47 @@ class LawRepository(private val client: SupabaseClient) {
         client.updatePassword(newPassword)
     }
 
+    suspend fun getSetting(key: String): JSONObject? =
+        client.select("app_settings", "select=*&key=eq.$key&limit=1")
+            .optJSONObject(0)
+            ?.optJSONObject("value")
+
+    suspend fun saveSetting(key: String, value: JSONObject) {
+        client.upsert(
+            "app_settings",
+            JSONObject()
+                .put("key", key)
+                .put("value", value)
+                .put("updated_by", uid ?: JSONObject.NULL)
+        )
+    }
+
+    suspend fun signedUrl(path: String): String = client.createSignedUrl(path)
+
+    suspend fun downloadFile(path: String): ByteArray = client.downloadObject(path)
+
+    suspend fun deleteDocumentFile(path: String) {
+        runCatching { client.deleteObject(path) }
+    }
+
+    suspend fun buildBackup(): String {
+        val data = loadPortal()
+        val root = JSONObject()
+        root.put("exported_at", java.time.Instant.now().toString())
+        root.put("office", "مكتب المحامي د.عبدالناصر النجار")
+        root.put("profile", data.profile?.let(::profileJson) ?: JSONObject.NULL)
+        root.put("clients", JSONArray(data.clients.map(::profileJson)))
+        root.put("cases", JSONArray(data.cases.map(::caseJson)))
+        root.put("hearings", JSONArray(data.hearings.map(::hearingJson)))
+        root.put("documents", JSONArray(data.documents.map(::documentJson)))
+        root.put("invoices", JSONArray(data.invoices.map(::invoiceJson)))
+        root.put("consultations", JSONArray(data.consultations.map(::consultationJson)))
+        return root.toString(2)
+    }
+
+    private fun sanitizeFileName(name: String): String =
+        name.replace(Regex("[^A-Za-z0-9._\\-\\u0600-\\u06FF]"), "_").take(80)
+
     private fun parseProfile(json: JSONObject) = Profile(
         id = json.optString("id"),
         fullName = json.optString("full_name"),
@@ -205,17 +418,28 @@ class LawRepository(private val client: SupabaseClient) {
         phone = json.optString("phone").ifBlank { null },
         email = json.optString("email").ifBlank { null },
         role = json.optString("role", "client"),
-        status = json.optString("status", "approved")
+        status = json.optString("status", "approved"),
+        nationalId = json.optString("national_id").ifBlank { null },
+        address = json.optString("address").ifBlank { null },
+        clientCode = json.optString("client_code").ifBlank { null },
+        notes = json.optString("notes").ifBlank { null },
+        createdAt = json.optString("created_at").ifBlank { null }
     )
 
-    private fun parseCase(json: JSONObject) = CaseRecord(
+    private fun parseCase(json: JSONObject, names: Map<String, String>) = CaseRecord(
         id = json.optString("id"),
         caseNumber = json.optString("case_number"),
         title = json.optString("title"),
+        description = json.optString("description").ifBlank { null },
         status = json.optString("status", "active"),
         court = json.optString("court").ifBlank { null },
+        judge = json.optString("judge").ifBlank { null },
+        caseType = json.optString("case_type", "other"),
+        clientId = json.optString("client_id"),
+        clientName = names[json.optString("client_id")],
         progress = json.optInt("progress", 0),
-        nextHearingAt = json.optString("next_hearing_at").ifBlank { null }
+        nextHearingAt = json.optString("next_hearing_at").ifBlank { null },
+        openedAt = json.optString("opened_at").ifBlank { null }
     )
 
     private fun parseHearing(json: JSONObject) = HearingRecord(
@@ -225,26 +449,119 @@ class LawRepository(private val client: SupabaseClient) {
         scheduledAt = json.optString("scheduled_at"),
         courtroom = json.optString("courtroom").ifBlank { null },
         purpose = json.optString("purpose").ifBlank { null },
-        status = json.optString("status", "scheduled")
+        status = json.optString("status", "scheduled"),
+        judge = json.optString("judge").ifBlank { null },
+        outcome = json.optString("outcome").ifBlank { null },
+        nextSteps = json.optString("next_steps").ifBlank { null }
     )
 
-    private fun parseDocument(json: JSONObject) = DocumentRecord(
+    private fun parseDocument(json: JSONObject, names: Map<String, String>) = DocumentRecord(
         id = json.optString("id"),
         title = json.optString("title"),
         category = json.optString("category", "other"),
         mimeType = json.optString("mime_type").ifBlank { null },
         sizeBytes = json.optLong("size_bytes", 0L),
         isArchived = json.optBoolean("is_archived", false),
+        createdAt = json.optString("created_at"),
+        storagePath = json.optString("storage_path").ifBlank { null },
+        fileName = json.optString("file_name").ifBlank { null },
+        caseId = json.optString("case_id").ifBlank { null },
+        clientId = json.optString("client_id").ifBlank { null },
+        clientName = names[json.optString("client_id")],
+        direction = json.optString("direction", "to_client"),
+        uploadedBy = json.optString("uploaded_by").ifBlank { null }
+    )
+
+    private fun parseInvoice(json: JSONObject, names: Map<String, String>) = InvoiceRecord(
+        id = json.optString("id"),
+        invoiceNumber = json.optString("invoice_number"),
+        clientId = json.optString("client_id"),
+        clientName = names[json.optString("client_id")],
+        total = json.optDouble("total_amount", 0.0),
+        paid = json.optDouble("paid_amount", 0.0),
+        status = json.optString("status", "unpaid"),
+        attachmentPath = json.optString("attachment_path").ifBlank { null },
+        attachmentName = json.optString("attachment_name").ifBlank { null },
+        attachmentMime = json.optString("attachment_mime").ifBlank { null },
+        issueDate = json.optString("issue_date").ifBlank { null }
+    )
+
+    private fun parseConsultation(json: JSONObject, names: Map<String, String>) = ConsultationRecord(
+        id = json.optString("id"),
+        clientId = json.optString("client_id"),
+        clientName = names[json.optString("client_id")],
+        mode = json.optString("mode", "in_person"),
+        status = json.optString("status", "requested"),
+        subject = json.optString("subject"),
+        details = json.optString("details").ifBlank { null },
+        scheduledAt = json.optString("scheduled_at").ifBlank { null },
+        createdAt = json.optString("created_at").ifBlank { null }
+    )
+
+    private fun parseNotification(json: JSONObject) = NotificationRecord(
+        id = json.optString("id"),
+        title = json.optString("title"),
+        body = json.optString("body").ifBlank { null },
+        kind = json.optString("kind", "general"),
+        isRead = json.optBoolean("is_read", false),
         createdAt = json.optString("created_at")
     )
 
-    private fun parseInvoice(json: JSONObject) = InvoiceRecord(
+    private fun parseArchive(json: JSONObject) = ArchiveRecord(
         id = json.optString("id"),
-        invoiceNumber = json.optString("invoice_number"),
-        total = json.optDouble("total_amount", 0.0),
-        paid = json.optDouble("paid_amount", 0.0),
-        status = json.optString("status", "unpaid")
+        entityType = json.optString("entity_type"),
+        entityId = json.optString("entity_id"),
+        reason = json.optString("reason").ifBlank { null },
+        archivedAt = json.optString("archived_at"),
+        restoredAt = json.optString("restored_at").ifBlank { null }
     )
+
+    private fun profileJson(p: Profile) = JSONObject()
+        .put("id", p.id)
+        .put("full_name", p.fullName)
+        .put("username", p.username ?: JSONObject.NULL)
+        .put("phone", p.phone ?: JSONObject.NULL)
+        .put("role", p.role)
+        .put("status", p.status)
+
+    private fun caseJson(c: CaseRecord) = JSONObject()
+        .put("case_number", c.caseNumber)
+        .put("title", c.title)
+        .put("status", c.status)
+        .put("court", c.court ?: JSONObject.NULL)
+        .put("judge", c.judge ?: JSONObject.NULL)
+        .put("case_type", c.caseType)
+        .put("client_name", c.clientName ?: JSONObject.NULL)
+        .put("progress", c.progress)
+
+    private fun hearingJson(h: HearingRecord) = JSONObject()
+        .put("case_title", h.caseTitle ?: JSONObject.NULL)
+        .put("scheduled_at", h.scheduledAt)
+        .put("courtroom", h.courtroom ?: JSONObject.NULL)
+        .put("purpose", h.purpose ?: JSONObject.NULL)
+        .put("status", h.status)
+        .put("outcome", h.outcome ?: JSONObject.NULL)
+
+    private fun documentJson(d: DocumentRecord) = JSONObject()
+        .put("title", d.title)
+        .put("category", d.category)
+        .put("client_name", d.clientName ?: JSONObject.NULL)
+        .put("direction", d.direction)
+        .put("file_name", d.fileName ?: JSONObject.NULL)
+        .put("storage_path", d.storagePath ?: JSONObject.NULL)
+
+    private fun invoiceJson(i: InvoiceRecord) = JSONObject()
+        .put("invoice_number", i.invoiceNumber)
+        .put("client_name", i.clientName ?: JSONObject.NULL)
+        .put("total", i.total)
+        .put("paid", i.paid)
+        .put("status", i.status)
+
+    private fun consultationJson(c: ConsultationRecord) = JSONObject()
+        .put("client_name", c.clientName ?: JSONObject.NULL)
+        .put("mode", c.mode)
+        .put("status", c.status)
+        .put("subject", c.subject)
 }
 
 private fun <T> JSONArray.mapObjects(parser: (JSONObject) -> T): List<T> {

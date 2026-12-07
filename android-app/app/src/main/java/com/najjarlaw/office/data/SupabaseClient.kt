@@ -147,6 +147,89 @@ class SupabaseClient(context: Context) {
         )
     }
 
+    suspend fun update(table: String, query: String, payload: JSONObject): JSONArray =
+        withContext(Dispatchers.IO) {
+            JSONArray(
+                request(
+                    method = "PATCH",
+                    path = "/rest/v1/$table?$query",
+                    body = payload.toString(),
+                    authenticated = true,
+                    prefer = "return=representation"
+                )
+            )
+        }
+
+    suspend fun deleteRow(table: String, query: String) = withContext(Dispatchers.IO) {
+        request(
+            method = "DELETE",
+            path = "/rest/v1/$table?$query",
+            body = null,
+            authenticated = true
+        )
+    }
+
+    /** Uploads raw bytes to the private documents bucket (path uses forward slashes). */
+    suspend fun uploadObject(path: String, bytes: ByteArray, contentType: String): String =
+        withContext(Dispatchers.IO) {
+            val encoded = encodePath(path)
+            requestBytes(
+                method = "POST",
+                path = "/storage/v1/object/${SupabaseConfig.DOCUMENTS_BUCKET}/$encoded",
+                bytes = bytes,
+                contentType = contentType,
+                extraHeaders = mapOf("x-upsert" to "true")
+            )
+        }
+
+    /** Returns a temporary signed URL that the device can open/download. */
+    suspend fun createSignedUrl(path: String, expiresIn: Int = 3600): String =
+        withContext(Dispatchers.IO) {
+            val encoded = encodePath(path)
+            val body = JSONObject().put("expiresIn", expiresIn).toString()
+            val text = request(
+                method = "POST",
+                path = "/storage/v1/object/sign/${SupabaseConfig.DOCUMENTS_BUCKET}/$encoded",
+                body = body,
+                authenticated = true
+            )
+            val signed = JSONObject(text).optString("signedURL")
+            if (signed.startsWith("http")) signed else SupabaseConfig.URL + signed
+        }
+
+    suspend fun deleteObject(path: String) = withContext(Dispatchers.IO) {
+        request(
+            method = "DELETE",
+            path = "/storage/v1/object/${SupabaseConfig.DOCUMENTS_BUCKET}/${encodePath(path)}",
+            body = null,
+            authenticated = true
+        )
+    }
+
+    /** Downloads a stored object through a short-lived signed URL. */
+    suspend fun downloadObject(path: String): ByteArray = withContext(Dispatchers.IO) {
+        val signed = createSignedUrl(path, 600)
+        val connection = (URL(signed).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 15_000
+            readTimeout = 120_000
+        }
+        try {
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val error = connection.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
+                throw SupabaseException(code, error)
+            }
+            connection.inputStream.use { it.readBytes() }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun encodePath(path: String): String = path.trimStart('/')
+        .split('/')
+        .joinToString("/") { java.net.URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+
     suspend fun select(table: String, query: String = "select=*"): JSONArray =
         withContext(Dispatchers.IO) {
             JSONArray(
@@ -168,6 +251,19 @@ class SupabaseClient(context: Context) {
                     body = payload.toString(),
                     authenticated = true,
                     prefer = "return=representation"
+                )
+            )
+        }
+
+    suspend fun upsert(table: String, payload: JSONObject): JSONArray =
+        withContext(Dispatchers.IO) {
+            JSONArray(
+                request(
+                    method = "POST",
+                    path = "/rest/v1/$table",
+                    body = payload.toString(),
+                    authenticated = true,
+                    prefer = "resolution=merge-duplicates,return=representation"
                 )
             )
         }
@@ -232,12 +328,13 @@ class SupabaseClient(context: Context) {
         body: String?,
         authenticated: Boolean,
         prefer: String? = null,
-        allowRefresh: Boolean = true
+        allowRefresh: Boolean = true,
+        extraHeaders: Map<String, String> = emptyMap()
     ): String {
         val connection = (URL(SupabaseConfig.URL + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
-            readTimeout = 20_000
+            readTimeout = 30_000
             setRequestProperty("apikey", SupabaseConfig.PUBLISHABLE_KEY)
             val bearer =
                 if (authenticated) session?.accessToken ?: SupabaseConfig.PUBLISHABLE_KEY
@@ -245,6 +342,7 @@ class SupabaseClient(context: Context) {
             setRequestProperty("Authorization", "Bearer $bearer")
             setRequestProperty("Accept", "application/json")
             if (prefer != null) setRequestProperty("Prefer", prefer)
+            extraHeaders.forEach { (key, value) -> setRequestProperty(key, value) }
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json")
@@ -262,7 +360,47 @@ class SupabaseClient(context: Context) {
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
             if (code == 401 && authenticated && allowRefresh && refreshSession()) {
                 connection.disconnect()
-                return request(method, path, body, authenticated, prefer, allowRefresh = false)
+                return request(method, path, body, authenticated, prefer, allowRefresh = false, extraHeaders = extraHeaders)
+            }
+            if (code !in 200..299) {
+                throw SupabaseException(code, text)
+            }
+            text
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun requestBytes(
+        method: String,
+        path: String,
+        bytes: ByteArray,
+        contentType: String,
+        allowRefresh: Boolean = true,
+        extraHeaders: Map<String, String> = emptyMap()
+    ): String {
+        val connection = (URL(SupabaseConfig.URL + path).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 20_000
+            readTimeout = 120_000
+            setRequestProperty("apikey", SupabaseConfig.PUBLISHABLE_KEY)
+            val bearer = session?.accessToken ?: SupabaseConfig.PUBLISHABLE_KEY
+            setRequestProperty("Authorization", "Bearer $bearer")
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", contentType)
+            setRequestProperty("Content-Length", bytes.size.toString())
+            extraHeaders.forEach { (key, value) -> setRequestProperty(key, value) }
+            doOutput = true
+        }
+
+        return try {
+            connection.outputStream.use { output -> output.write(bytes) }
+            val code = connection.responseCode
+            val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+            if (code == 401 && allowRefresh && refreshSession()) {
+                connection.disconnect()
+                return requestBytes(method, path, bytes, contentType, allowRefresh = false, extraHeaders = extraHeaders)
             }
             if (code !in 200..299) {
                 throw SupabaseException(code, text)
