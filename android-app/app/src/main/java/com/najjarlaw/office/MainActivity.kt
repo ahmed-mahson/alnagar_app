@@ -597,7 +597,10 @@ private fun NajjarLawApp(
                     scope.launch(Dispatchers.IO) { DriveVault.autoSync(context, repository, fresh) }
                 }
             }
-            .onFailure { error = friendlyError(it) }
+            .onFailure {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                error = friendlyError(it)
+            }
         loading = false
     }
 
@@ -624,7 +627,7 @@ private fun NajjarLawApp(
         if (data.profile == null) return@LaunchedEffect
         while (true) {
             kotlinx.coroutines.delay(60_000)
-            if (subScreen == null) runCatching { refresh() }
+            if (subScreen == null) refresh()
         }
     }
 
@@ -675,9 +678,12 @@ private fun NajjarLawApp(
                 if (notice != null) {
                     Text(
                         notice!!,
-                        color = Background,
+                        color = Gold,
                         fontSize = 12.sp,
-                        modifier = Modifier.fillMaxWidth().background(Mint).padding(horizontal = 16.dp, vertical = 8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                            .background(Color(0xFF2A2315))
+                            .border(1.dp, Gold.copy(alpha = 0.4f))
+                            .padding(horizontal = 16.dp, vertical = 8.dp),
                         textAlign = TextAlign.Start
                     )
                 }
@@ -1474,6 +1480,7 @@ private fun CaseDetailScreen(
     var outcome by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var confirmArchive by remember { mutableStateOf(false) }
+    var editHearing by remember { mutableStateOf<HearingRecord?>(null) }
 
     PageColumn {
         Header("ملف القضية", case?.caseNumber ?: "القضية", onBack)
@@ -1541,7 +1548,13 @@ private fun CaseDetailScreen(
 
         SectionTitle("جلسات القضية", "التقويم") { if (isAdmin) onOpenSub("calendar") }
         val hearings = data.hearings.filter { it.caseId == case.id }
-        if (hearings.isEmpty()) EmptyState("لا توجد جلسات لهذه القضية.") else hearings.forEach { HearingCard(it, isAdmin) {} }
+        if (hearings.isEmpty()) {
+            EmptyState("لا توجد جلسات لهذه القضية.")
+        } else {
+            hearings.forEach { hearing ->
+                HearingCard(hearing, isAdmin) { if (isAdmin) editHearing = hearing }
+            }
+        }
 
         SectionTitle("مستندات القضية")
         val docs = data.documents.filter { it.caseId == case.id }
@@ -1550,6 +1563,25 @@ private fun CaseDetailScreen(
         SectionTitle("الملف المالي")
         val invoices = data.invoices.filter { it.clientId == case.clientId }
         if (invoices.isEmpty()) EmptyState("لا توجد فواتير لهذا الموكل.") else invoices.forEach { InvoiceCard(repository, it, isAdmin, onMessage, onRecordPayment = {}) }
+    }
+
+    editHearing?.let { hearing ->
+        HearingEditDialog(
+            hearing = hearing,
+            onDismiss = { editHearing = null },
+            onSave = { date, time, room, purpose, judge, status, outcome, nextSteps ->
+                scope.launch {
+                    runCatching {
+                        repository.updateHearing(
+                            hearing.id, "${date.trim()}T${time.trim()}:00",
+                            room, purpose, judge, status, outcome, nextSteps
+                        )
+                    }
+                        .onSuccess { onMessage("تم تحديث بيانات الجلسة."); editHearing = null; onRefresh() }
+                        .onFailure { onMessage(friendlyError(it)) }
+                }
+            }
+        )
     }
 
     if (confirmArchive && case != null) {
@@ -1712,23 +1744,14 @@ private fun ClientDetailScreen(
         val docs = data.documents.filter { it.clientId == client.id || it.clientName == client.fullName }
         if (docs.isEmpty()) EmptyState("لا توجد مستندات.") else docs.take(8).forEach { DocumentCard(repository, it, true, onMessage) { } }
 
-        SectionTitle("الملف المالي", "فتح الملف المالي") { onOpenSub("finance:${client.id}") }
-        val invoices = data.invoices.filter { it.clientId == client.id }
-        if (invoices.isEmpty()) {
-            EmptyState("لا توجد فواتير — اضغط «فتح الملف المالي» لإضافة فاتورة.")
-        } else {
-            val total = invoices.sumOf { it.total }
-            val paid = invoices.sumOf { it.paid }
-            Card(colors = CardDefaults.cardColors(containerColor = GoldSoft), shape = RoundedCornerShape(16.dp)) {
-                Row(Modifier.fillMaxWidth().padding(14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                    FinanceStat("المتبقي", money((total - paid).coerceAtLeast(0.0)))
-                    FinanceStat("المدفوع", money(paid))
-                    FinanceStat("الإجمالي", money(total))
-                }
-            }
-            invoices.forEach { InvoiceCard(repository, it, true, onMessage, onRecordPayment = {}) }
-            SecondaryButton("إدارة الفواتير والدفعات", modifier = Modifier.fillMaxWidth()) { onOpenSub("finance:${client.id}") }
-        }
+        SectionTitle("الملف المالي")
+        FinanceContent(
+            repository = repository,
+            data = data,
+            clientIdFilter = client.id,
+            onRefresh = onRefresh,
+            onMessage = onMessage
+        )
 
         SectionTitle("الاستشارات")
         val consultations = data.consultations.filter { it.clientId == client.id }
@@ -2238,6 +2261,55 @@ private fun HearingDecisionDialog(
 }
 
 @Composable
+private fun HearingEditDialog(
+    hearing: HearingRecord,
+    onDismiss: () -> Unit,
+    onSave: (String, String, String, String, String, String, String, String) -> Unit
+) {
+    var date by remember(hearing.id) { mutableStateOf(hearing.scheduledAt.take(10)) }
+    var time by remember(hearing.id) {
+        mutableStateOf(if (hearing.scheduledAt.length >= 16) hearing.scheduledAt.substring(11, 16) else "09:00")
+    }
+    var room by remember(hearing.id) { mutableStateOf(hearing.courtroom.orEmpty()) }
+    var purpose by remember(hearing.id) { mutableStateOf(hearing.purpose.orEmpty()) }
+    var judge by remember(hearing.id) { mutableStateOf(hearing.judge.orEmpty()) }
+    var status by remember(hearing.id) { mutableStateOf(hearing.status) }
+    var outcome by remember(hearing.id) { mutableStateOf(hearing.outcome.orEmpty()) }
+    var nextSteps by remember(hearing.id) { mutableStateOf(hearing.nextSteps.orEmpty()) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("تعديل الجلسة", fontWeight = FontWeight.ExtraBold) },
+        text = {
+            Column(
+                Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(hearing.caseTitle ?: "جلسة", color = Gold, fontSize = 12.sp, textAlign = TextAlign.Start)
+                AppField(date, { date = it }, "التاريخ (YYYY-MM-DD)")
+                AppField(time, { time = it }, "الوقت (HH:MM)")
+                AppField(room, { room = it }, "القاعة / المكان")
+                AppField(judge, { judge = it }, "القاضي")
+                AppField(purpose, { purpose = it }, "سبب الجلسة")
+                StatusChips(
+                    listOf("scheduled" to "مجدولة", "postponed" to "مؤجلة", "completed" to "مكتملة", "cancelled" to "ملغاة"),
+                    status
+                ) { status = it }
+                AppField(outcome, { outcome = it }, "القرار / نتيجة الجلسة", singleLine = false)
+                AppField(nextSteps, { nextSteps = it }, "الخطوات القادمة", singleLine = false)
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = date.isNotBlank() && time.isNotBlank(),
+                onClick = { onSave(date, time, room, purpose, judge, status, outcome, nextSteps) }
+            ) { Text("حفظ التعديلات", color = Gold, fontWeight = FontWeight.Bold) }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء", color = Muted) } }
+    )
+}
+
+@Composable
 private fun HearingCard(hearing: HearingRecord, isAdmin: Boolean, onClick: () -> Unit) {
     val (day, month, time) = splitDate(hearing.scheduledAt)
     Card(
@@ -2452,6 +2524,25 @@ private fun FinanceScreen(
     onMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    PageColumn {
+        Header(
+            "الملف المالي",
+            clientIdFilter?.let { id -> data.clients.firstOrNull { it.id == id }?.fullName }?.let { "ملف $it" }
+                ?: "الفواتير والمدفوعات — مدير النظام",
+            onBack
+        )
+        FinanceContent(repository, data, clientIdFilter, onRefresh, onMessage)
+    }
+}
+
+@Composable
+private fun ColumnScope.FinanceContent(
+    repository: LawRepository,
+    data: PortalData,
+    clientIdFilter: String? = null,
+    onRefresh: () -> Unit,
+    onMessage: (String) -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val focusClient = clientIdFilter?.let { id -> data.clients.firstOrNull { it.id == id } }
@@ -2500,19 +2591,13 @@ private fun FinanceScreen(
     val paidAll = invoices.sumOf { it.paid }
     val remainingAll = (totalAll - paidAll).coerceAtLeast(0.0)
 
-    PageColumn {
-        Header(
-            "الملف المالي",
-            focusClient?.let { "ملف ${it.fullName}" } ?: "الفواتير والمدفوعات — مدير النظام",
-            onBack
-        )
-        Card(colors = CardDefaults.cardColors(containerColor = GoldSoft), shape = RoundedCornerShape(18.dp)) {
-            Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                FinanceStat("المتبقي", money(remainingAll))
-                FinanceStat("المدفوع", money(paidAll))
-                FinanceStat("إجمالي الأتعاب", money(totalAll))
-            }
+    Card(colors = CardDefaults.cardColors(containerColor = GoldSoft), shape = RoundedCornerShape(18.dp)) {
+        Row(Modifier.fillMaxWidth().padding(16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+            FinanceStat("المتبقي", money(remainingAll))
+            FinanceStat("المدفوع", money(paidAll))
+            FinanceStat("إجمالي الأتعاب", money(totalAll))
         }
+    }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SecondaryButton("تصدير كشف PDF", modifier = Modifier.weight(1f)) {
@@ -2600,7 +2685,6 @@ private fun FinanceScreen(
                 onEdit = { editFor = invoice }
             )
         }
-    }
 
     paymentFor?.let { invoice ->
         PaymentDialog(
@@ -3725,6 +3809,8 @@ private suspend fun exportStatement(
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
         withContext(Dispatchers.Main) { onMessage("تم إنشاء كشف الحساب PDF.") }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
     } catch (e: Exception) {
         withContext(Dispatchers.Main) { onMessage(friendlyError(e)) }
     }
@@ -4329,10 +4415,14 @@ private object DriveVault {
         var failed = 0
         pending.forEach { (path, meta) ->
             if (synced.contains(path)) return@forEach
-            val ok = runCatching {
+            val ok = try {
                 val bytes = repository.downloadFile(path)
                 bytes.isNotEmpty() && save(context, meta.first, meta.second, bytes)
-            }.getOrDefault(false)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                false
+            }
             if (ok) {
                 synced.add(path)
                 saved++

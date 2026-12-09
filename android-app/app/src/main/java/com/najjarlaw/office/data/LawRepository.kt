@@ -44,6 +44,8 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
 
         suspend fun <T> safe(block: suspend () -> T, fallback: T): T = try {
             block()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             connected.set(false)
             fallback
@@ -285,6 +287,31 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
                 .put("outcome", outcome.trim().ifBlank { JSONObject.NULL })
                 .put("next_steps", nextSteps.trim().ifBlank { JSONObject.NULL })
                 .put("status", status)
+        )
+    }
+
+    /** Admin only: edit every field of a hearing. */
+    suspend fun updateHearing(
+        hearingId: String,
+        scheduledAt: String,
+        courtroom: String,
+        purpose: String,
+        judge: String,
+        status: String,
+        outcome: String,
+        nextSteps: String
+    ) {
+        client.update(
+            "hearings",
+            "id=eq.$hearingId",
+            JSONObject()
+                .put("scheduled_at", scheduledAt)
+                .put("courtroom", courtroom.trim().ifBlank { JSONObject.NULL })
+                .put("purpose", purpose.trim().ifBlank { JSONObject.NULL })
+                .put("judge", judge.trim().ifBlank { JSONObject.NULL })
+                .put("status", status)
+                .put("outcome", outcome.trim().ifBlank { JSONObject.NULL })
+                .put("next_steps", nextSteps.trim().ifBlank { JSONObject.NULL })
         )
     }
 
