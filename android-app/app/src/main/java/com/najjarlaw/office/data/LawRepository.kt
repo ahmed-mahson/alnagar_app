@@ -25,7 +25,18 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
     private var lastProfileJson: String? = null
 
     init {
+        // Bump when the stored shape or the office data changes, so stale
+        // cached records are never shown after an upgrade.
+        if (cachePrefs != null) {
+            if (cachePrefs.getInt("cache_version", 0) != PORTAL_CACHE_VERSION) {
+                cachePrefs.edit().clear().putInt("cache_version", PORTAL_CACHE_VERSION).apply()
+            }
+        }
         cachedPortal = readCachedPortal()
+    }
+
+    private companion object {
+        const val PORTAL_CACHE_VERSION = 2
     }
 
     suspend fun loadPortal(prefetchedProfile: Profile? = null): PortalData = coroutineScope {
@@ -574,8 +585,18 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         return root.toString(2)
     }
 
-    private fun sanitizeFileName(name: String): String =
-        name.replace(Regex("[^A-Za-z0-9._\\-\\u0600-\\u06FF]"), "_").take(80)
+    /**
+     * Storage object keys must be ASCII-safe: Supabase rejects Arabic and
+     * other non-ASCII characters with InvalidKey. The original name is kept
+     * in the database columns (file_name) and used for Google Drive.
+     */
+    private fun sanitizeFileName(name: String): String {
+        val base = name.substringBeforeLast('.', name)
+        val extension = name.substringAfterLast('.', "").lowercase()
+        val asciiBase = base.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('_').take(60).ifBlank { "file" }
+        val asciiExtension = extension.replace(Regex("[^A-Za-z0-9]"), "").take(8)
+        return if (asciiExtension.isBlank()) asciiBase else "$asciiBase.$asciiExtension"
+    }
 
     private fun parseProfile(json: JSONObject) = Profile(
         id = json.optString("id"),

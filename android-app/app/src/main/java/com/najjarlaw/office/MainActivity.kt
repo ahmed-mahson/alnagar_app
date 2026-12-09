@@ -22,6 +22,8 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -54,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
@@ -172,6 +175,11 @@ private fun NajjarLawRoot() {
     // One repository per signed-in account: its cache must never leak between users.
     val repository = remember(session?.userId) { LawRepository(client, context) }
     val scope = rememberCoroutineScope()
+    var showSplash by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(1800)
+        showSplash = false
+    }
 
     MaterialTheme(
         colorScheme = darkColorScheme(
@@ -184,7 +192,9 @@ private fun NajjarLawRoot() {
         typography = AppTypography
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
-            if (session == null) {
+            if (showSplash) {
+                SplashScreen()
+            } else if (session == null) {
                 AuthScreen(client = client, onAuthenticated = { session = it })
             } else {
                 AccountGate(
@@ -198,6 +208,36 @@ private fun NajjarLawRoot() {
                     }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun SplashScreen() {
+    val pulse = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            pulse.animateTo(1.12f, animationSpec = tween(650))
+            pulse.animateTo(1f, animationSpec = tween(650))
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Background)) {
+        Image(
+            painter = painterResource(R.drawable.logo),
+            contentDescription = "شعار المكتب",
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxWidth(0.86f).align(Alignment.Center)
+                .graphicsLayer {
+                    scaleX = pulse.value
+                    scaleY = pulse.value
+                }
+        )
+        Column(
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 52.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(OFFICE_NAME, color = Cream, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+            Text(OFFICE_NAME_EN, color = Gold, fontSize = 11.sp, textAlign = TextAlign.Center)
         }
     }
 }
@@ -370,18 +410,12 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
 @Composable
 private fun AuthContact(number: String, label: String, color: Color, onClick: () -> Unit) {
     Row(
-        modifier = Modifier
-            .background(color.copy(alpha = 0.12f), RoundedCornerShape(9.dp))
-            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
+        modifier = Modifier.clickable(onClick = onClick).padding(horizontal = 5.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(Modifier.size(16.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
-            Text(if (label == "واتساب") "✆" else "✈", color = Background, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
-        }
-        Spacer(Modifier.width(5.dp))
-        Text(number, color = Cream, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Text(if (label == "واتساب") "✆" else "✈", color = color, fontSize = 11.sp, fontWeight = FontWeight.ExtraBold)
+        Spacer(Modifier.width(3.dp))
+        Text(number, color = Color(0xFF85878E), fontSize = 10.sp)
     }
 }
 
@@ -582,6 +616,15 @@ private fun NajjarLawApp(
             System.currentTimeMillis() - lastRefreshAt > 60_000
         ) {
             refresh()
+        }
+    }
+
+    // Keep every account in sync automatically while the app stays open.
+    LaunchedEffect(data.profile?.id) {
+        if (data.profile == null) return@LaunchedEffect
+        while (true) {
+            kotlinx.coroutines.delay(60_000)
+            if (subScreen == null) runCatching { refresh() }
         }
     }
 
@@ -968,7 +1011,7 @@ private fun AboutScreen(onBack: () -> Unit) {
                         openExternal(context, "https://t.me/+967771421919")
                     }
                 }
-                Text("الإصدار 1.7", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
+                Text("الإصدار 1.1", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
             }
         }
     }
@@ -1044,12 +1087,16 @@ private fun AppField(
     onValueChange: (String) -> Unit,
     label: String,
     keyboardType: KeyboardType = KeyboardType.Text,
-    singleLine: Boolean = true
+    singleLine: Boolean = true,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailingIcon: (@Composable () -> Unit)? = null
 ) {
     OutlinedTextField(
         value = value, onValueChange = onValueChange, label = { Text(label) },
         singleLine = singleLine, minLines = if (singleLine) 1 else 3,
         keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+        visualTransformation = visualTransformation,
+        trailingIcon = trailingIcon,
         modifier = Modifier.fillMaxWidth(),
         colors = OutlinedTextFieldDefaults.colors(
             focusedTextColor = Cream, unfocusedTextColor = Cream,
@@ -1157,9 +1204,10 @@ private fun QuickAction(label: String, icon: String, modifier: Modifier = Modifi
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, Color(0xFF2B2D34))
     ) {
-        Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.SpaceBetween, horizontalAlignment = Alignment.Start) {
-            Text(icon, color = Gold, fontSize = 21.sp)
-            Text(label, color = Color(0xFFEAE6DD), fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+        Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(icon, color = Gold, fontSize = 24.sp)
+            Spacer(Modifier.height(6.dp))
+            Text(label, color = Color(0xFFEAE6DD), fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
         }
     }
 }
@@ -2794,7 +2842,7 @@ private fun ArchiveScreen(
         if (error != null) Text(error!!, color = Danger, fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
         if (!loading && docs.isEmpty()) EmptyState("الأرشيف فارغ.")
         docs.forEach { doc ->
-            val sender = doc.uploadedBy?.let { names[it] } ?: "المكتب"
+            val sender = documentSender(doc, names)
             Card(
                 modifier = Modifier.fillMaxWidth().clickable { detailsFor = doc },
                 colors = CardDefaults.cardColors(containerColor = Surface),
@@ -2822,7 +2870,7 @@ private fun ArchiveScreen(
             title = { Text(doc.title, fontWeight = FontWeight.ExtraBold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    InfoRow("المرسل", doc.uploadedBy?.let { names[it] } ?: "المكتب")
+                    InfoRow("المرسل", documentSender(doc, names))
                     InfoRow("الموكل", doc.clientName ?: "—")
                     InfoRow("النوع", "${fileType(doc.mimeType)} · ${formatSize(doc.sizeBytes)}")
                     InfoRow("التصنيف", categoryLabel(doc.category))
@@ -3092,10 +3140,10 @@ private fun AdminSettingsScreen(
     val scope = rememberCoroutineScope()
     var gEmail by remember { mutableStateOf("") }
     var gPass by remember { mutableStateOf("") }
+    var gPassVisible by remember { mutableStateOf(false) }
     var loaded by remember { mutableStateOf(false) }
     var backupJson by remember { mutableStateOf<String?>(null) }
     var driveLinked by remember { mutableStateOf(DriveVault.isLinked(context)) }
-    var driveFolderName by remember { mutableStateOf(DriveVault.folderName(context)) }
     var driveFiles by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
     var deleteDriveEntry by remember { mutableStateOf<DriveEntry?>(null) }
     var uploading by remember { mutableStateOf(false) }
@@ -3126,9 +3174,8 @@ private fun AdminSettingsScreen(
     val pickDriveFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         if (uri != null && DriveVault.connect(context, uri)) {
             driveLinked = true
-            driveFolderName = DriveVault.folderName(context)
             scope.launch(Dispatchers.IO) { driveFiles = DriveVault.list(context) }
-            onMessage("تم ربط مجلد Google Drive بنجاح — ستُنسخ إليه الملفات والنسخ الاحتياطية.")
+            onMessage("تم تفعيل مجلد Najjarlaw في Google Drive.")
         } else if (uri != null) {
             onMessage("تعذر ربط المجلد، اختر مجلدًا داخل Google Drive.")
         }
@@ -3143,30 +3190,14 @@ private fun AdminSettingsScreen(
         Card(colors = CardDefaults.cardColors(containerColor = SurfaceLight), shape = RoundedCornerShape(18.dp), border = BorderStroke(1.dp, Gold.copy(alpha = 0.35f))) {
             Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Text("ربط Google Drive الخاص بمدير النظام", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
-                Text("اربط مجلدًا داخل Google Drive مرة واحدة، وستُحفظ فيه نسخة من كل ملف PDF أو صورة ونسخة احتياطية كاملة من بيانات المكتب.", color = Muted, fontSize = 10.sp, lineHeight = 17.sp, textAlign = TextAlign.Start)
+                Text("تُحفظ الملفات والنسخ الاحتياطية تلقائيًا في مجلد Najjarlaw داخل Google Drive.", color = Muted, fontSize = 10.sp, lineHeight = 17.sp, textAlign = TextAlign.Start)
 
                 if (driveLinked) {
-                    Text("المجلد المرتبط: ${driveFolderName.ifBlank { "Google Drive" }}", color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+                    Text("المزامنة مفعّلة مع مجلد Najjarlaw داخل Google Drive.", color = Mint, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
                 } else {
-                    Text("لم يتم ربط Drive بعد.", color = Color(0xFFE0B15A), fontSize = 10.sp, textAlign = TextAlign.Start)
-                }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    SecondaryButton(if (driveLinked) "تغيير المجلد" else "ربط مجلد Google Drive", modifier = Modifier.weight(1f)) {
+                    Text("لم يتم تفعيل مجلد Google Drive بعد.", color = Color(0xFFE0B15A), fontSize = 10.sp, textAlign = TextAlign.Start)
+                    SecondaryButton("تفعيل مجلد Najjarlaw في Google Drive", modifier = Modifier.fillMaxWidth()) {
                         pickDriveFolder.launch(null)
-                    }
-                    if (driveLinked) {
-                        OutlinedButton(
-                            onClick = {
-                                DriveVault.disconnect(context)
-                                driveLinked = false
-                                driveFolderName = ""
-                                onMessage("تم فصل Google Drive.")
-                            },
-                            modifier = Modifier.weight(1f).height(46.dp),
-                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
-                            shape = RoundedCornerShape(13.dp)
-                        ) { Text("فصل المجلد", fontWeight = FontWeight.Bold) }
                     }
                 }
 
@@ -3259,7 +3290,17 @@ private fun AdminSettingsScreen(
                 Text("بيانات جيميل مدير النظام", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
                 Text("تُستخدم لإرسال النسخ الاحتياطية إلى بريد المدير، وتُخزَّن في قاعدة البيانات بصلاحية مدير النظام فقط.", color = Muted, fontSize = 10.sp, lineHeight = 17.sp, textAlign = TextAlign.Start)
                 AppField(gEmail, { gEmail = it }, "عنوان Gmail", KeyboardType.Email)
-                AppField(gPass, { gPass = it }, "كلمة مرور التطبيق (App Password)", KeyboardType.Password)
+                AppField(
+                    gPass, { gPass = it }, "كلمة مرور التطبيق (App Password)", KeyboardType.Password,
+                    visualTransformation = if (gPassVisible) VisualTransformation.None else PasswordVisualTransformation(),
+                    trailingIcon = {
+                        Text(
+                            if (gPassVisible) "إخفاء" else "إظهار",
+                            color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold,
+                            modifier = Modifier.clickable { gPassVisible = !gPassVisible }.padding(6.dp)
+                        )
+                    }
+                )
                 PrimaryButton(if (!loaded) "..." else "حفظ بيانات Google") {
                     scope.launch {
                         runCatching { repository.saveSetting("google_drive", JSONObject().put("email", gEmail.trim()).put("app_password", gPass.trim())) }
@@ -3465,6 +3506,11 @@ private fun PortalData.can(key: String): Boolean =
         profile?.permissions?.get("admin") == true ||
         profile?.permissions?.get(key) == true
 
+/** Name of the person who uploaded a document, falling back to its direction. */
+private fun documentSender(doc: DocumentRecord, names: Map<String, String>): String =
+    doc.uploadedBy?.let { names[it] }
+        ?: if (doc.direction == "to_admin") (doc.clientName ?: "الموكل") else "المكتب"
+
 private fun friendlyError(error: Throwable): String {
     val message = error.message.orEmpty()
     return when {
@@ -3493,6 +3539,8 @@ private fun friendlyError(error: Throwable): String {
         message.contains("permission denied", true) -> "ليست لديك صلاحية لهذه العملية."
         message.contains("duplicate key", true) -> "توجد قيمة مكررة (رقم قضية أو فاتورة أو مستخدم)."
         message.contains("JWT", true) -> "انتهت الجلسة، أعد تسجيل الدخول."
+        message.contains("InvalidKey", true) ->
+            "اسم الملف يحتوي رموزًا غير مدعومة في التخزين. أعد المحاولة بعد إعادة تسمية الملف."
         message.contains("Object not found", true) ||
             message.contains("NoSuchKey", true) ||
             message.contains("statusCode\":404", true) ->
@@ -4060,6 +4108,8 @@ private object DriveVault {
     private const val KEY_NAME = "folder_name"
     private const val KEY_SYNCED = "synced_paths"
     private const val KEY_LAST_BACKUP = "last_backup_at"
+    private const val KEY_TARGET = "target_doc_id"
+    private const val TARGET_FOLDER = "Najjarlaw"
     private const val BACKUP_INTERVAL_MS = 24L * 60L * 60L * 1000L
 
     private fun prefs(context: Context) =
@@ -4075,6 +4125,51 @@ private object DriveVault {
 
     fun treeUri(context: Context): Uri? =
         prefs(context).getString(KEY_TREE, null)?.takeIf { it.isNotBlank() }?.let(Uri::parse)
+
+    /**
+     * The effective folder for every file: a "Najjarlaw" folder inside the
+     * linked Drive folder (created automatically when missing).
+     */
+    fun targetUri(context: Context): Uri? {
+        val tree = treeUri(context) ?: return null
+        val prefs = prefs(context)
+        prefs.getString(KEY_TARGET, null)?.takeIf { it.isNotBlank() }?.let { return Uri.parse(it) }
+        if (folderName(context).equals(TARGET_FOLDER, true)) {
+            prefs.edit().putString(KEY_TARGET, tree.toString()).apply()
+            return tree
+        }
+        val resolver = context.contentResolver
+        val parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        var target: Uri? = null
+        runCatching {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+            resolver.query(
+                children,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE
+                ),
+                null, null, null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    if (cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR &&
+                        cursor.getString(1)?.equals(TARGET_FOLDER, true) == true
+                    ) {
+                        target = DocumentsContract.buildDocumentUriUsingTree(tree, cursor.getString(0))
+                        break
+                    }
+                }
+            }
+        }
+        if (target == null) {
+            target = runCatching {
+                DocumentsContract.createDocument(resolver, parent, DocumentsContract.Document.MIME_TYPE_DIR, TARGET_FOLDER)
+            }.getOrNull()
+        }
+        target?.let { prefs.edit().putString(KEY_TARGET, it.toString()).apply() }
+        return target
+    }
 
     fun folderName(context: Context): String =
         prefs(context).getString(KEY_NAME, "").orEmpty()
@@ -4092,6 +4187,7 @@ private object DriveVault {
         prefs(context).edit()
             .putString(KEY_TREE, uri.toString())
             .putString(KEY_NAME, uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/').orEmpty())
+            .remove(KEY_TARGET)
             .apply()
         true
     }.getOrDefault(false)
@@ -4106,17 +4202,13 @@ private object DriveVault {
                 )
             }
         }
-        prefs(context).edit().remove(KEY_TREE).remove(KEY_NAME).apply()
+        prefs(context).edit().remove(KEY_TREE).remove(KEY_NAME).remove(KEY_TARGET).apply()
     }
 
     /** Writes [bytes] as a new file inside the linked Drive folder, verifying the write. */
     fun save(context: Context, name: String, mimeType: String, bytes: ByteArray): Boolean {
-        val tree = treeUri(context) ?: return false
+        val parent = targetUri(context) ?: return false
         val resolver = context.contentResolver
-        val parent = DocumentsContract.buildDocumentUriUsingTree(
-            tree,
-            DocumentsContract.getTreeDocumentId(tree)
-        )
         val safeMime = mimeType.ifBlank { "application/octet-stream" }
         val docUri = runCatching {
             DocumentsContract.createDocument(resolver, parent, safeMime, safeFileName(name, safeMime))
@@ -4139,9 +4231,10 @@ private object DriveVault {
     /** Lists the files currently stored in the linked Drive folder. */
     fun list(context: Context): List<DriveEntry> {
         val tree = treeUri(context) ?: return emptyList()
+        val target = targetUri(context) ?: return emptyList()
         val resolver = context.contentResolver
         val children = DocumentsContract.buildChildDocumentsUriUsingTree(
-            tree, DocumentsContract.getTreeDocumentId(tree)
+            tree, DocumentsContract.getDocumentId(target)
         )
         val entries = ArrayList<DriveEntry>()
         runCatching {
