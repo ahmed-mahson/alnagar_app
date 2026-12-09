@@ -50,13 +50,14 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         }
 
         val profile = prefetchedProfile ?: safe({ loadProfile() }, null)
-        val isAdmin = profile?.role == "admin"
+        // Assistants and lawyers see the same office data as the admin (RLS: is_staff()).
+        val isStaffAccount = profile?.role in listOf("admin", "lawyer", "assistant")
 
         // Fetch every table in parallel; only the mapping step depends on the client names.
         val clientsDeferred = async {
             safe(
                 {
-                    if (isAdmin) {
+                    if (isStaffAccount) {
                         client.select("profiles", "select=*&role=eq.client&order=created_at.desc&limit=500")
                     } else {
                         JSONArray()

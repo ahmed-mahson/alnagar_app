@@ -813,14 +813,14 @@ private fun PageColumn(modifier: Modifier = Modifier, content: @Composable Colum
 @Composable
 private fun BrandHeader(subtitle: String? = null) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Image(painter = painterResource(R.drawable.logo), contentDescription = "شعار المكتب", modifier = Modifier.size(66.dp))
+        Image(painter = painterResource(R.drawable.logo), contentDescription = "شعار المكتب", modifier = Modifier.size(70.dp))
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
             if (subtitle != null) {
-                Text(subtitle, color = Muted, fontSize = 11.sp, textAlign = TextAlign.Start)
+                Text(subtitle, color = Muted, fontSize = 11.sp, textAlign = TextAlign.Start, maxLines = 1)
             }
-            Text(OFFICE_NAME, color = Cream, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start)
-            Text(OFFICE_NAME_EN, color = Gold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Start)
+            Text(OFFICE_NAME, color = Cream, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start, maxLines = 1)
+            Text(OFFICE_NAME_EN, color = Gold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Start, maxLines = 1)
         }
     }
 }
@@ -880,17 +880,17 @@ private fun HomeScreen(
                 Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                     Text(
                         "مرحبًا، ${data.profile?.fullName?.trim()?.ifBlank { data.profile.username.orEmpty() } ?: "مستخدم"}",
-                        color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start
+                        color = Gold, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start, maxLines = 1
                     )
                     Text(
                         if (isAdmin) "إدارة المكتب في مكان واحد" else "ملفك القانوني في مكان واحد",
-                        color = Color(0xFFFCF8F0), fontSize = 19.sp, lineHeight = 25.sp,
+                        color = Color(0xFFFCF8F0), fontSize = 21.sp, lineHeight = 27.sp,
                         fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start, maxLines = 1
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         if (isAdmin) "القضايا والموكلون والجلسات والملفات والمالية." else "تابع جلساتك وملفاتك مع مدير النظام.",
-                        color = Color(0xFFA8A9AF), fontSize = 11.sp, lineHeight = 18.sp, textAlign = TextAlign.Start
+                        color = Color(0xFFA8A9AF), fontSize = 12.sp, lineHeight = 18.sp, textAlign = TextAlign.Start, maxLines = 1
                     )
                 }
             }
@@ -1011,7 +1011,7 @@ private fun AboutScreen(onBack: () -> Unit) {
                         openExternal(context, "https://t.me/+967771421919")
                     }
                 }
-                Text("الإصدار 1.1", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
+                Text("الإصدار V1.1", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
             }
         }
     }
@@ -1199,15 +1199,15 @@ private fun Stat(value: String, label: String) {
 @Composable
 private fun QuickAction(label: String, icon: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Card(
-        modifier = modifier.height(86.dp).clickable(onClick = onClick),
+        modifier = modifier.height(100.dp).clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1C22)),
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, Color(0xFF2B2D34))
     ) {
-        Column(Modifier.fillMaxSize().padding(10.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(icon, color = Gold, fontSize = 24.sp)
-            Spacer(Modifier.height(6.dp))
-            Text(label, color = Color(0xFFEAE6DD), fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(icon, color = Gold, fontSize = 24.sp, maxLines = 1)
+            Spacer(Modifier.height(4.dp))
+            Text(label, color = Color(0xFFEAE6DD), fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2)
         }
     }
 }
@@ -2574,7 +2574,7 @@ private fun FinanceScreen(
                                 val linkedCase = data.cases.firstOrNull { it.id == invoiceCaseId }
                                 sendClientSms(
                                     context, target?.phone,
-                                    smsInvoice(totalValue, debit = true, linkedCase?.caseNumber, linkedCase?.caseType,
+                                    smsInvoice(totalValue, paidValue, linkedCase?.caseNumber, linkedCase?.caseType,
                                         (totalValue - paidValue).coerceAtLeast(0.0)),
                                     onMessage
                                 )
@@ -2616,7 +2616,7 @@ private fun FinanceScreen(
                             sendClientSms(
                                 context,
                                 result.clientPhone ?: data.clients.firstOrNull { it.id == invoice.clientId }?.phone,
-                                smsInvoice(amount, debit = false, linkedCase?.caseNumber, linkedCase?.caseType, result.remaining),
+                                smsInvoice(0.0, amount, linkedCase?.caseNumber, linkedCase?.caseType, result.remaining),
                                 onMessage
                             )
                             onRefresh()
@@ -2920,7 +2920,6 @@ private fun AdminUsersScreen(repository: LawRepository, onBack: () -> Unit) {
     var deleteTarget by remember { mutableStateOf<Profile?>(null) }
     var permissionsFor by remember { mutableStateOf<Profile?>(null) }
     var showCreate by remember { mutableStateOf(false) }
-    var newName by remember { mutableStateOf("") }
     var newUsername by remember { mutableStateOf("") }
     var newPhone by remember { mutableStateOf("") }
     var newPassword by remember { mutableStateOf("") }
@@ -2957,7 +2956,6 @@ private fun AdminUsersScreen(repository: LawRepository, onBack: () -> Unit) {
             PrimaryButton(if (showCreate) "إغلاق النموذج" else "إضافة حساب مساعد") { showCreate = !showCreate }
             if (showCreate) {
                 InputCard {
-                    AppField(newName, { newName = it }, "الاسم الكامل")
                     AppField(newUsername, { newUsername = it }, "اسم المستخدم")
                     AppField(newPhone, { newPhone = it }, "رقم الجوال", KeyboardType.Phone)
                     AppField(newPassword, { newPassword = it }, "كلمة المرور", KeyboardType.Password)
@@ -2966,10 +2964,10 @@ private fun AdminUsersScreen(repository: LawRepository, onBack: () -> Unit) {
                         scope.launch {
                             busyId = "create"
                             message = null
-                            runCatching { repository.adminCreateStaff(newName, newUsername, newPhone, newPassword, newRole) }
+                            runCatching { repository.adminCreateStaff("", newUsername, newPhone, newPassword, newRole) }
                                 .onSuccess {
                                     message = "تم إنشاء الحساب. يمكنك الآن منحه الصلاحيات."
-                                    newName = ""; newUsername = ""; newPhone = ""; newPassword = ""; newRole = "assistant"
+                                    newUsername = ""; newPhone = ""; newPassword = ""; newRole = "assistant"
                                     showCreate = false
                                 }
                                 .onFailure { message = friendlyError(it) }
@@ -3291,7 +3289,7 @@ private fun AdminSettingsScreen(
                 Text("تُستخدم لإرسال النسخ الاحتياطية إلى بريد المدير، وتُخزَّن في قاعدة البيانات بصلاحية مدير النظام فقط.", color = Muted, fontSize = 10.sp, lineHeight = 17.sp, textAlign = TextAlign.Start)
                 AppField(gEmail, { gEmail = it }, "عنوان Gmail", KeyboardType.Email)
                 AppField(
-                    gPass, { gPass = it }, "كلمة مرور التطبيق (App Password)", KeyboardType.Password,
+                    gPass, { gPass = it }, "كلمة مرور Gmail", KeyboardType.Password,
                     visualTransformation = if (gPassVisible) VisualTransformation.None else PasswordVisualTransformation(),
                     trailingIcon = {
                         Text(
@@ -3468,7 +3466,6 @@ private fun AccountEditor(
 
     if (showEdit) {
         InputCard {
-            AppField(name, { name = it }, "الاسم")
             AppField(username, { username = it }, "اسم المستخدم")
             AppField(phone, { phone = it }, "رقم الجوال", KeyboardType.Phone)
             PrimaryButton(if (busy) "..." else "حفظ البيانات", enabled = !busy) {
@@ -3684,6 +3681,7 @@ private suspend fun openStorageFile(
     val withExtension = if (rawName.contains('.')) rawName else rawName + extensionFor(resolvedMime)
     val safeName = withExtension.replace(Regex("[\\\\/:*?\"<>|]"), "_").ifBlank { "file" }
     val dir = File(context.cacheDir, "opened").apply { mkdirs() }
+    pruneOpenedFiles(dir)
     val file = File(dir, "${System.currentTimeMillis()}_$safeName")
     withContext(Dispatchers.IO) { file.writeBytes(bytes) }
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
@@ -3692,6 +3690,14 @@ private suspend fun openStorageFile(
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     context.startActivity(Intent.createChooser(intent, "فتح الملف").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
+/** Deletes cached opened files older than a week so the app does not grow forever. */
+private fun pruneOpenedFiles(dir: File) {
+    runCatching {
+        val cutoff = System.currentTimeMillis() - 7L * 24 * 60 * 60 * 1000
+        dir.listFiles()?.forEach { file -> if (file.lastModified() < cutoff) file.delete() }
+    }
 }
 
 /**
@@ -3984,6 +3990,7 @@ private class StatementPdf(private val context: Context) {
     fun writeToFile(directory: File, reportName: String): File {
         closePage()
         directory.mkdirs()
+        pruneOpenedFiles(directory)
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
         val file = File(directory, "$reportName - $stamp.pdf")
         file.outputStream().use { document.writeTo(it) }
@@ -4045,13 +4052,19 @@ private fun smsHearing(caseNumber: String, hearingNumber: Int, scheduledAt: Stri
     "$SMS_PREFIX بموعد جلسة القضية ${caseNumber.trim()} الجلسة رقم $hearingNumber ${arabicDateTime(scheduledAt)}"
 
 private fun smsInvoice(
-    amount: Double,
-    debit: Boolean,
+    charged: Double,
+    credited: Double,
     caseNumber: String?,
     caseType: String?,
     remaining: Double
 ): String = buildString {
-    append("$SMS_PREFIX بأنه تم قيد مبلغ ${money(amount)} ${if (debit) "عليكم" else "لكم"} من حسابكم")
+    append(SMS_PREFIX)
+    if (charged > 0) {
+        append(" بأنه تم قيد مبلغ ${money(charged)} عليكم")
+        if (credited > 0) append(" وتم قيد مبلغ ${money(credited)} لكم في حسابكم")
+    } else {
+        append(" بأنه تم قيد مبلغ ${money(credited)} لكم في حسابكم")
+    }
     if (!caseNumber.isNullOrBlank()) {
         append(" في القضية ${caseNumber.trim()} ${caseTypeLabel(caseType ?: "other")}")
     }
