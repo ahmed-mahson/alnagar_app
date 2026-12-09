@@ -392,6 +392,10 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         )
     }
 
+    suspend fun loadArchivedDocuments(names: Map<String, String> = emptyMap()): List<DocumentRecord> =
+        client.select("documents", "select=*&is_archived=eq.true&order=created_at.desc&limit=300")
+            .mapObjects { parseDocument(it, names) }
+
     suspend fun archiveDocument(documentId: String, reason: String) {
         client.rpc(
             "archive_document",
@@ -434,6 +438,38 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
     }
 
     /** Admin only: delete an account that has no legal or financial records. */
+    /** Admin only: create an approved assistant/lawyer account. Returns the new user id. */
+    suspend fun adminCreateStaff(
+        fullName: String,
+        username: String,
+        phone: String,
+        password: String,
+        role: String = "assistant"
+    ): String {
+        val text = client.rpc(
+            "admin_create_staff",
+            JSONObject()
+                .put("p_full_name", fullName.trim())
+                .put("p_username", username.trim())
+                .put("p_phone", phone.trim())
+                .put("p_password", password)
+                .put("p_role", role)
+        )
+        return JSONObject(text.ifBlank { "{}" }).optString("user_id")
+    }
+
+    /** Admin only: grant or revoke the window permissions of a staff account. */
+    suspend fun adminSetPermissions(userId: String, permissions: Map<String, Boolean>) {
+        val payload = JSONObject()
+        permissions.forEach { (key, value) -> payload.put(key, value) }
+        client.rpc(
+            "admin_set_permissions",
+            JSONObject()
+                .put("p_target", userId)
+                .put("p_permissions", payload)
+        )
+    }
+
     suspend fun deleteUser(userId: String) {
         client.rpc(
             "admin_delete_user",
@@ -553,7 +589,10 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         address = json.optString("address").ifBlank { null },
         clientCode = json.optString("client_code").ifBlank { null },
         notes = json.optString("notes").ifBlank { null },
-        createdAt = json.optString("created_at").ifBlank { null }
+        createdAt = json.optString("created_at").ifBlank { null },
+        permissions = json.optJSONObject("permissions")?.let { obj ->
+            obj.keys().asSequence().associateWith { obj.optBoolean(it, false) }
+        } ?: emptyMap()
     )
 
     private fun parseCase(json: JSONObject, names: Map<String, String>) = CaseRecord(

@@ -12,7 +12,8 @@ data class Profile(
     val address: String? = null,
     val clientCode: String? = null,
     val notes: String? = null,
-    val createdAt: String? = null
+    val createdAt: String? = null,
+    val permissions: Map<String, Boolean> = emptyMap()
 )
 
 data class CaseRecord(

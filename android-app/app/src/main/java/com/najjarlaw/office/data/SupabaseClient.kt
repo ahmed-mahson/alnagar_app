@@ -212,7 +212,11 @@ class SupabaseClient(context: Context) {
                 authenticated = true
             )
             val signed = JSONObject(text).optString("signedURL")
-            if (signed.startsWith("http")) signed else SupabaseConfig.URL + signed
+            when {
+                signed.startsWith("http") -> signed
+                signed.startsWith("/storage/v1") -> SupabaseConfig.URL + signed
+                else -> SupabaseConfig.URL + "/storage/v1" + signed.trimStart('/').let { "/$it" }
+            }
         }
 
     suspend fun deleteObject(path: String) = withContext(Dispatchers.IO) {
@@ -224,16 +228,30 @@ class SupabaseClient(context: Context) {
         )
     }
 
-    /** Downloads a stored object through a short-lived signed URL. */
+    /**
+     * Downloads a stored object with the signed-in session, so Storage RLS
+     * decides access (the owner, staff, or a linked case client).
+     */
     suspend fun downloadObject(path: String): ByteArray = withContext(Dispatchers.IO) {
-        val signed = createSignedUrl(path, 600)
-        val connection = (URL(signed).openConnection() as HttpURLConnection).apply {
+        val usedToken = session?.accessToken ?: SupabaseConfig.PUBLISHABLE_KEY
+        val connection = (
+            URL(
+                SupabaseConfig.URL + "/storage/v1/object/" +
+                    "${SupabaseConfig.DOCUMENTS_BUCKET}/${encodePath(path)}"
+            ).openConnection() as HttpURLConnection
+            ).apply {
             requestMethod = "GET"
             connectTimeout = 15_000
             readTimeout = 120_000
+            setRequestProperty("apikey", SupabaseConfig.PUBLISHABLE_KEY)
+            setRequestProperty("Authorization", "Bearer $usedToken")
         }
         try {
             val code = connection.responseCode
+            if (code == 401 && refreshSession(usedToken)) {
+                connection.disconnect()
+                return@withContext downloadObject(path)
+            }
             if (code !in 200..299) {
                 val error = connection.errorStream?.bufferedReader()?.use { it.readText() } ?: ""
                 throw SupabaseException(code, error)

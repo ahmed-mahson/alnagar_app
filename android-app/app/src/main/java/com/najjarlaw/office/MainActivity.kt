@@ -18,6 +18,7 @@ import android.text.TextDirectionHeuristics
 import android.text.TextPaint
 import android.text.Layout as TextLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -111,6 +112,22 @@ private val TelegramBlue = Color(0xFF2AABEE)
 private const val OFFICE_NAME = "المحامي د.عبدالناصر النجار"
 private const val OFFICE_NAME_EN = "Lawyer Dr. Abdulnasser Al-Najjar"
 
+/** Windows an administrator can grant to an assistant account. */
+private val PERMISSION_OPTIONS = listOf(
+    "admin" to "صلاحيات مدير النظام كاملة",
+    "cases" to "القضايا والجلسات",
+    "clients" to "الموكلون",
+    "documents" to "المستندات",
+    "finance" to "الملف المالي",
+    "consultations" to "الاستشارات",
+    "archive" to "الأرشيف",
+    "users" to "إدارة المستخدمين",
+    "settings" to "الإعدادات"
+)
+
+private fun permissionLabel(key: String): String =
+    PERMISSION_OPTIONS.firstOrNull { it.first == key }?.second ?: key
+
 private val CairoFamily = FontFamily(
     Font(R.font.cairo_600, FontWeight.Normal),
     Font(R.font.cairo_600, FontWeight.Medium),
@@ -187,6 +204,7 @@ private fun NajjarLawRoot() {
 
 @Composable
 private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession) -> Unit) {
+    val context = LocalContext.current
     var identifier by remember { mutableStateOf("") }
     var username by remember { mutableStateOf("") }
     var phone by remember { mutableStateOf("") }
@@ -329,7 +347,41 @@ private fun AuthScreen(client: SupabaseClient, onAuthenticated: (SupabaseSession
                 fontSize = 10.sp,
                 textAlign = TextAlign.Center
             )
+            Spacer(Modifier.height(26.dp))
+            Text(
+                "تصميم وبرمجة م/احمد حسين محسون",
+                color = Color(0xFF85878E),
+                fontSize = 10.sp,
+                textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                AuthContact("734840710", "واتساب", WhatsAppGreen) {
+                    openExternal(context, "https://wa.me/967734840710")
+                }
+                AuthContact("771421919", "تليقرام", TelegramBlue) {
+                    openExternal(context, "https://t.me/+967771421919")
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun AuthContact(number: String, label: String, color: Color, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .background(color.copy(alpha = 0.12f), RoundedCornerShape(9.dp))
+            .border(1.dp, color.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(16.dp).background(color, CircleShape), contentAlignment = Alignment.Center) {
+            Text(if (label == "واتساب") "✆" else "✈", color = Background, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+        }
+        Spacer(Modifier.width(5.dp))
+        Text(number, color = Cream, fontSize = 10.sp, fontWeight = FontWeight.Bold)
     }
 }
 
@@ -507,13 +559,17 @@ private fun NajjarLawApp(
                 data = fresh
                 isAdmin = fresh.profile?.role == "admin"
                 error = null
-                if (fresh.isAdmin && DriveVault.isLinked(context)) {
+                if (fresh.profile?.role != "client" && DriveVault.isLinked(context)) {
                     scope.launch(Dispatchers.IO) { DriveVault.autoSync(context, repository, fresh) }
                 }
             }
             .onFailure { error = friendlyError(it) }
         loading = false
     }
+
+    val staffView = isAdmin ||
+        data.profile?.role == "assistant" ||
+        data.profile?.role == "lawyer"
 
     fun refreshNow() { scope.launch { refresh() } }
     fun showNotice(text: String) { notice = text }
@@ -529,12 +585,21 @@ private fun NajjarLawApp(
         }
     }
 
-    val tabs = if (isAdmin) {
-        listOf(Tab.Home, Tab.Cases, Tab.Clients, Tab.Documents, Tab.More)
+    val tabs = if (isAdmin || staffView) {
+        buildList {
+            add(Tab.Home)
+            if (data.can("cases")) add(Tab.Cases)
+            if (data.can("clients")) add(Tab.Clients)
+            if (data.can("documents")) add(Tab.Documents)
+            add(Tab.More)
+        }
     } else {
         listOf(Tab.Home, Tab.Sessions, Tab.Documents, Tab.Profile)
     }
-    LaunchedEffect(isAdmin) { if (selected !in tabs) selected = Tab.Home }
+    LaunchedEffect(isAdmin, data.profile?.permissions) { if (selected !in tabs) selected = Tab.Home }
+    // Back returns to the previous screen instead of closing the app.
+    BackHandler(enabled = subScreen != null) { subScreen = null }
+    BackHandler(enabled = subScreen == null && selected != Tab.Home) { selected = Tab.Home }
     LaunchedEffect(notice) {
         if (notice != null) {
             kotlinx.coroutines.delay(3500)
@@ -587,7 +652,7 @@ private fun NajjarLawApp(
                     if (sub != null) {
                         when {
                             sub == "agenda" -> AgendaScreen(
-                                repository = repository, data = data, isAdmin = isAdmin,
+                                repository = repository, data = data, isAdmin = isAdmin || staffView,
                                 onRefresh = ::refreshNow, onMessage = ::showNotice, onBack = { subScreen = null }
                             )
                             sub == "calendar" -> CalendarScreen(
@@ -608,7 +673,7 @@ private fun NajjarLawApp(
                                 onRefresh = ::refreshNow, onMessage = ::showNotice, onBack = { subScreen = null }
                             )
                             sub == "archive" -> ArchiveScreen(
-                                repository = repository,
+                                repository = repository, data = data,
                                 onRefresh = ::refreshNow, onMessage = ::showNotice, onBack = { subScreen = null }
                             )
                             sub == "users" -> AdminUsersScreen(
@@ -626,7 +691,7 @@ private fun NajjarLawApp(
                             )
                             sub.startsWith("case:") -> CaseDetailScreen(
                                 repository = repository, data = data, caseId = sub.removePrefix("case:"),
-                                isAdmin = isAdmin, onRefresh = ::refreshNow, onMessage = ::showNotice,
+                                isAdmin = isAdmin || data.can("cases"), onRefresh = ::refreshNow, onMessage = ::showNotice,
                                 onBack = { subScreen = null }, onOpenSub = { subScreen = it }
                             )
                             sub.startsWith("client:") -> ClientDetailScreen(
@@ -639,13 +704,14 @@ private fun NajjarLawApp(
                     } else {
                         when (selected) {
                             Tab.Home -> HomeScreen(
-                                data = data, isAdmin = isAdmin, loading = loading,
+                                data = data, isAdmin = isAdmin || staffView, loading = loading,
                                 onNavigate = { selected = it },
                                 onOpenSub = { subScreen = it },
-                                onOpenCase = { subScreen = "case:${it.id}" }
+                                onOpenCase = { subScreen = "case:${it.id}" },
+                                canAccess = { data.can(it) }
                             )
                             Tab.Cases -> CasesScreen(
-                                repository = repository, data = data, isAdmin = isAdmin, loading = loading,
+                                repository = repository, data = data, isAdmin = isAdmin || data.can("cases"), loading = loading,
                                 onRefresh = ::refreshNow, onMessage = ::showNotice,
                                 onOpenCase = { subScreen = "case:${it.id}" }
                             )
@@ -655,7 +721,7 @@ private fun NajjarLawApp(
                                 onOpenClient = { subScreen = "client:${it.id}" }
                             )
                             Tab.Documents -> DocumentsScreen(
-                                repository = repository, data = data, isAdmin = isAdmin,
+                                repository = repository, data = data, isAdmin = isAdmin || data.can("documents"),
                                 onRefresh = ::refreshNow, onMessage = ::showNotice
                             )
                             Tab.Sessions -> SessionsScreen(data = data, isAdmin = false)
@@ -666,6 +732,7 @@ private fun NajjarLawApp(
                             )
                             Tab.More -> MoreScreen(
                                 data = data, onOpenSub = { subScreen = it },
+                                canAccess = { data.can(it) },
                                 onOpenUsers = { subScreen = "users" },
                                 onOpenSettings = { subScreen = "settings" },
                                 onSignOut = onSignOut
@@ -748,7 +815,8 @@ private fun HomeScreen(
     loading: Boolean,
     onNavigate: (Tab) -> Unit,
     onOpenSub: (String) -> Unit,
-    onOpenCase: (CaseRecord) -> Unit
+    onOpenCase: (CaseRecord) -> Unit,
+    canAccess: (String) -> Boolean = { true }
 ) {
     val cases = data.cases
     val hearings = data.hearings
@@ -767,10 +835,14 @@ private fun HomeScreen(
         ) {
             Row(modifier = Modifier.padding(18.dp).heightIn(min = 120.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
-                    Text("مرحبًا، ${firstName(data.profile)}", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
                     Text(
-                        if (isAdmin) "إدارة المكتب\nفي مكان واحد" else "ملفك القانوني\nفي مكان واحد",
-                        color = Color(0xFFFCF8F0), fontSize = 24.sp, lineHeight = 31.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start
+                        "مرحبًا، ${data.profile?.fullName?.trim()?.ifBlank { data.profile.username.orEmpty() } ?: "مستخدم"}",
+                        color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start
+                    )
+                    Text(
+                        if (isAdmin) "إدارة المكتب في مكان واحد" else "ملفك القانوني في مكان واحد",
+                        color = Color(0xFFFCF8F0), fontSize = 19.sp, lineHeight = 25.sp,
+                        fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start, maxLines = 1
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -796,19 +868,19 @@ private fun HomeScreen(
         SectionTitle(if (isAdmin) "إجراء قضائي سريع" else "الإجراءات السريعة")
         if (isAdmin) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                QuickAction("قضية جديدة", "⚖", Modifier.weight(1f)) { onNavigate(Tab.Cases) }
-                QuickAction("موكل جديد", "👤", Modifier.weight(1f)) { onNavigate(Tab.Clients) }
-                QuickAction("جلسة", "🗓", Modifier.weight(1f)) { onOpenSub("calendar") }
+                if (canAccess("cases")) QuickAction("قضية جديدة", "⚖", Modifier.weight(1f)) { onNavigate(Tab.Cases) }
+                if (canAccess("clients")) QuickAction("موكل جديد", "👤", Modifier.weight(1f)) { onNavigate(Tab.Clients) }
+                if (canAccess("cases")) QuickAction("جلسة", "🗓", Modifier.weight(1f)) { onOpenSub("calendar") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                QuickAction("مستند", "▤", Modifier.weight(1f)) { onNavigate(Tab.Documents) }
-                QuickAction("فاتورة/دفعة", "﷼", Modifier.weight(1f)) { onOpenSub("finance") }
-                QuickAction("استشارة", "✉", Modifier.weight(1f)) { onOpenSub("consultations") }
+                if (canAccess("documents")) QuickAction("مستند", "▤", Modifier.weight(1f)) { onNavigate(Tab.Documents) }
+                if (canAccess("finance")) QuickAction("فاتورة/دفعة", "﷼", Modifier.weight(1f)) { onOpenSub("finance") }
+                if (canAccess("consultations")) QuickAction("استشارة", "✉", Modifier.weight(1f)) { onOpenSub("consultations") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                QuickAction("الأرشيف", "🗄", Modifier.weight(1f)) { onOpenSub("archive") }
-                QuickAction("إدارة المستخدمين", "⚙", Modifier.weight(1f)) { onOpenSub("users") }
-                QuickAction("الإعدادات", "🔧", Modifier.weight(1f)) { onOpenSub("settings") }
+                if (canAccess("archive")) QuickAction("الأرشيف", "🗄", Modifier.weight(1f)) { onOpenSub("archive") }
+                if (canAccess("users")) QuickAction("إدارة المستخدمين", "⚙", Modifier.weight(1f)) { onOpenSub("users") }
+                if (canAccess("settings")) QuickAction("الإعدادات", "🔧", Modifier.weight(1f)) { onOpenSub("settings") }
             }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -851,6 +923,7 @@ private fun HomeScreen(
 private fun MoreScreen(
     data: PortalData,
     onOpenSub: (String) -> Unit,
+    canAccess: (String) -> Boolean = { true },
     onOpenUsers: () -> Unit,
     onOpenSettings: () -> Unit,
     onSignOut: () -> Unit
@@ -858,12 +931,12 @@ private fun MoreScreen(
     PageColumn {
         BrandHeader("المزيد والإعدادات")
         MenuCard("الأجندة", "المواعيد والجلسات والتنبيهات", "🗓") { onOpenSub("agenda") }
-        MenuCard("الجلسات والقرارات", "متابعة الجلسات والقرارات", "⚖") { onOpenSub("calendar") }
-        MenuCard("الاستشارات", "طلبات الاستشارة الواردة", "✉") { onOpenSub("consultations") }
-        MenuCard("الملف المالي", "الفواتير والمدفوعات", "﷼") { onOpenSub("finance") }
-        MenuCard("الأرشيف", "السجلات المؤرشفة والاستعادة", "🗄") { onOpenSub("archive") }
-        MenuCard("إدارة المستخدمين", "اعتماد الحسابات أو رفضها أو حذفها", "⚙", onOpenUsers)
-        MenuCard("الإعدادات", "بيانات المكتب والنسخ الاحتياطي", "🔧", onOpenSettings)
+        if (canAccess("cases")) MenuCard("الجلسات والقرارات", "متابعة الجلسات والقرارات", "⚖") { onOpenSub("calendar") }
+        if (canAccess("consultations")) MenuCard("الاستشارات", "طلبات الاستشارة الواردة", "✉") { onOpenSub("consultations") }
+        if (canAccess("finance")) MenuCard("الملف المالي", "الفواتير والمدفوعات", "﷼") { onOpenSub("finance") }
+        if (canAccess("archive")) MenuCard("الأرشيف", "المستندات المؤرشفة والاستعادة", "🗄") { onOpenSub("archive") }
+        if (canAccess("users")) MenuCard("إدارة المستخدمين", "الحسابات والصلاحيات", "⚙", onOpenUsers)
+        if (canAccess("settings")) MenuCard("الإعدادات", "الحساب والمزامنة مع Google Drive", "🔧", onOpenSettings)
         MenuCard("عن التطبيق", "مكتب المحامي د.عبدالناصر النجار", "ⓘ") { onOpenSub("about") }
         Spacer(Modifier.height(6.dp))
         OutlinedButton(
@@ -895,7 +968,7 @@ private fun AboutScreen(onBack: () -> Unit) {
                         openExternal(context, "https://t.me/+967771421919")
                     }
                 }
-                Text("الإصدار 1.6", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
+                Text("الإصدار 1.7", color = Gold, fontSize = 11.sp, textAlign = TextAlign.Start)
             }
         }
     }
@@ -1708,7 +1781,11 @@ private fun DocumentsScreen(
                             onMessage("تم حفظ المستند بنجاح.")
                             if (isAdmin && picked != null && DriveVault.isLinked(context)) {
                                 val mirror = picked!!
-                                scope.launch(Dispatchers.IO) { DriveVault.save(context, mirror.name, mirror.mimeType, mirror.bytes) }
+                                val ownerId = clientId.ifBlank { data.clients.firstOrNull()?.id }
+                                val ownerName = data.clients.firstOrNull { it.id == ownerId }?.fullName ?: "بدون موكل"
+                                scope.launch(Dispatchers.IO) {
+                                    DriveVault.save(context, "${title.trim()} - $ownerName", mirror.mimeType, mirror.bytes)
+                                }
                             }
                             title = ""; category = "other"; caseId = ""; picked = null; showAdd = false
                             onRefresh()
@@ -2149,7 +2226,7 @@ private fun ConsultationsScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val isAdmin = data.isAdmin
+    val isAdmin = data.can("consultations")
     var mode by remember { mutableStateOf("in_person") }
     var subject by remember { mutableStateOf("") }
     var details by remember { mutableStateOf("") }
@@ -2442,7 +2519,9 @@ private fun FinanceScreen(
                                 onMessage("تم حفظ الفاتورة.")
                                 if (picked != null && DriveVault.isLinked(context)) {
                                     val mirror = picked!!
-                                    scope.launch(Dispatchers.IO) { DriveVault.save(context, mirror.name, mirror.mimeType, mirror.bytes) }
+                                    scope.launch(Dispatchers.IO) {
+                                        DriveVault.save(context, "فاتورة $invoiceNumber - ${target?.fullName ?: "موكل"}", mirror.mimeType, mirror.bytes)
+                                    }
                                 }
                                 val linkedCase = data.cases.firstOrNull { it.id == invoiceCaseId }
                                 sendClientSms(
@@ -2511,7 +2590,9 @@ private fun FinanceScreen(
                         .onSuccess {
                             onMessage("تم تحديث الفاتورة.")
                             if (file != null && DriveVault.isLinked(context)) {
-                                scope.launch(Dispatchers.IO) { DriveVault.save(context, file.name, file.mimeType, file.bytes) }
+                                scope.launch(Dispatchers.IO) {
+                                    DriveVault.save(context, "فاتورة $newNumber - ${data.clients.firstOrNull { it.id == newClientId }?.fullName ?: "موكل"}", file.mimeType, file.bytes)
+                                }
                             }
                             editFor = null
                             onRefresh()
@@ -2677,56 +2758,104 @@ private fun FinanceStat(title: String, amount: String) {
 @Composable
 private fun ArchiveScreen(
     repository: LawRepository,
+    data: PortalData,
     onRefresh: () -> Unit,
     onMessage: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var docs by remember { mutableStateOf<List<DocumentRecord>>(emptyList()) }
     var records by remember { mutableStateOf<List<ArchiveRecord>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
-    val scope = rememberCoroutineScope()
+    var detailsFor by remember { mutableStateOf<DocumentRecord?>(null) }
+
+    val names = remember(data.clients, data.profile) {
+        HashMap<String, String>().apply {
+            data.clients.forEach { put(it.id, it.fullName.ifBlank { it.username.orEmpty() }) }
+            data.profile?.let { put(it.id, it.fullName.ifBlank { it.username.orEmpty() }) }
+        }
+    }
 
     LaunchedEffect(reloadKey) {
         loading = true
-        runCatching { repository.listArchive() }
-            .onSuccess { records = it; error = null }
+        runCatching { repository.loadArchivedDocuments(names) }
+            .onSuccess { docs = it; error = null }
             .onFailure { error = friendlyError(it) }
+        runCatching { repository.listArchive() }.onSuccess { records = it }
         loading = false
     }
 
     PageColumn {
-        Header("الأرشيف", "السجلات المؤرشفة والاستعادة", onBack)
+        Header("الأرشيف الإلكتروني", "المستندات المؤرشفة والاستعادة", onBack)
         if (loading) Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Gold) }
         if (error != null) Text(error!!, color = Danger, fontSize = 11.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
-        if (!loading && records.isEmpty()) EmptyState("الأرشيف فارغ.")
-        records.forEach { record ->
-            Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, Border)) {
-                Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        if (!loading && docs.isEmpty()) EmptyState("الأرشيف فارغ.")
+        docs.forEach { doc ->
+            val sender = doc.uploadedBy?.let { names[it] } ?: "المكتب"
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable { detailsFor = doc },
+                colors = CardDefaults.cardColors(containerColor = Surface),
+                shape = RoundedCornerShape(14.dp), border = BorderStroke(1.dp, Border)
+            ) {
+                Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            when (record.entityType) { "case" -> "قضية"; "document" -> "مستند"; "consultation" -> "استشارة"; "invoice" -> "فاتورة"; else -> record.entityType },
-                            color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Start
-                        )
-                        Text(shortDate(record.archivedAt), color = Muted, fontSize = 9.sp)
+                        Text(doc.title, color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                        Text(fileType(doc.mimeType), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                     }
-                    if (!record.reason.isNullOrBlank()) Text(record.reason, color = Color(0xFFB7B9C0), fontSize = 10.sp, textAlign = TextAlign.Start)
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (record.restoredAt.isNullOrBlank()) {
-                            SecondaryButton("استعادة", modifier = Modifier.weight(1f)) {
-                                scope.launch {
-                                    runCatching { repository.restoreArchive(record.id) }
-                                        .onSuccess { onMessage("تمت الاستعادة."); reloadKey++; onRefresh() }
-                                        .onFailure { onMessage(friendlyError(it)) }
-                                }
-                            }
-                        } else {
-                            Text("تمت الاستعادة", color = Mint, fontSize = 10.sp)
-                        }
-                    }
+                    Text("المرسل: $sender", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
+                    Text(
+                        listOfNotNull(doc.clientName, formatSize(doc.sizeBytes), shortDate(doc.createdAt)).joinToString(" · "),
+                        color = Color(0xFFB7B9C0), fontSize = 9.sp, textAlign = TextAlign.Start
+                    )
                 }
             }
         }
+    }
+
+    detailsFor?.let { doc ->
+        val record = records.firstOrNull { it.entityId == doc.id && it.entityType == "document" && it.restoredAt == null }
+        AlertDialog(
+            onDismissRequest = { detailsFor = null },
+            title = { Text(doc.title, fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    InfoRow("المرسل", doc.uploadedBy?.let { names[it] } ?: "المكتب")
+                    InfoRow("الموكل", doc.clientName ?: "—")
+                    InfoRow("النوع", "${fileType(doc.mimeType)} · ${formatSize(doc.sizeBytes)}")
+                    InfoRow("التصنيف", categoryLabel(doc.category))
+                    InfoRow("التاريخ", shortDate(doc.createdAt))
+                    if (record != null) InfoRow("الأرشفة", shortDate(record.archivedAt))
+                }
+            },
+            confirmButton = {
+                if (doc.storagePath != null) {
+                    TextButton(onClick = {
+                        scope.launch {
+                            runCatching {
+                                openStorageFile(context, repository, doc.storagePath, doc.title, doc.mimeType)
+                            }.onFailure { onMessage(friendlyError(it)) }
+                        }
+                    }) { Text("فتح المستند", color = Gold, fontWeight = FontWeight.Bold) }
+                }
+            },
+            dismissButton = {
+                Row {
+                    if (record != null) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                runCatching { repository.restoreArchive(record.id) }
+                                    .onSuccess { onMessage("تمت الاستعادة."); detailsFor = null; reloadKey++; onRefresh() }
+                                    .onFailure { onMessage(friendlyError(it)) }
+                            }
+                        }) { Text("استعادة", color = Mint, fontWeight = FontWeight.Bold) }
+                    }
+                    TextButton(onClick = { detailsFor = null }) { Text("إغلاق", color = Muted) }
+                }
+            }
+        )
     }
 }
 
@@ -2741,6 +2870,13 @@ private fun AdminUsersScreen(repository: LawRepository, onBack: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     var busyId by remember { mutableStateOf<String?>(null) }
     var deleteTarget by remember { mutableStateOf<Profile?>(null) }
+    var permissionsFor by remember { mutableStateOf<Profile?>(null) }
+    var showCreate by remember { mutableStateOf(false) }
+    var newName by remember { mutableStateOf("") }
+    var newUsername by remember { mutableStateOf("") }
+    var newPhone by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var newRole by remember { mutableStateOf("assistant") }
     var reloadKey by remember { mutableStateOf(0) }
     val scope = rememberCoroutineScope()
 
@@ -2769,7 +2905,32 @@ private fun AdminUsersScreen(repository: LawRepository, onBack: () -> Unit) {
 
     ScreenFrame {
         PageColumn {
-            Header("إدارة المستخدمين", "اعتماد الحسابات أو رفضها أو حذفها", onBack)
+            Header("إدارة المستخدمين", "الحسابات والصلاحيات", onBack)
+            PrimaryButton(if (showCreate) "إغلاق النموذج" else "إضافة حساب مساعد") { showCreate = !showCreate }
+            if (showCreate) {
+                InputCard {
+                    AppField(newName, { newName = it }, "الاسم الكامل")
+                    AppField(newUsername, { newUsername = it }, "اسم المستخدم")
+                    AppField(newPhone, { newPhone = it }, "رقم الجوال", KeyboardType.Phone)
+                    AppField(newPassword, { newPassword = it }, "كلمة المرور", KeyboardType.Password)
+                    StatusChips(listOf("assistant" to "مساعد", "lawyer" to "محامٍ"), newRole) { newRole = it }
+                    PrimaryButton(if (busyId == "create") "جارٍ الإنشاء..." else "إنشاء الحساب", enabled = busyId == null && newUsername.trim().length >= 3 && newPhone.trim().length >= 7 && newPassword.length >= 6) {
+                        scope.launch {
+                            busyId = "create"
+                            message = null
+                            runCatching { repository.adminCreateStaff(newName, newUsername, newPhone, newPassword, newRole) }
+                                .onSuccess {
+                                    message = "تم إنشاء الحساب. يمكنك الآن منحه الصلاحيات."
+                                    newName = ""; newUsername = ""; newPhone = ""; newPassword = ""; newRole = "assistant"
+                                    showCreate = false
+                                }
+                                .onFailure { message = friendlyError(it) }
+                            busyId = null
+                            reload()
+                        }
+                    }
+                }
+            }
             if (loading) Box(Modifier.fillMaxWidth().padding(vertical = 30.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Gold) }
             error?.let { Text(it, color = Danger, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start) }
             message?.let { Text(it, color = Mint, fontSize = 12.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start) }
@@ -2780,12 +2941,55 @@ private fun AdminUsersScreen(repository: LawRepository, onBack: () -> Unit) {
                     user = user, busy = busyId == user.id,
                     onApprove = { decide(user, "approved") },
                     onReject = { decide(user, "rejected") },
-                    onDelete = { deleteTarget = user }
+                    onDelete = { deleteTarget = user },
+                    onPermissions = { permissionsFor = user }
                 )
             }
 
             SecondaryButton("تحديث القائمة") { message = null; reloadKey++ }
         }
+    }
+
+    permissionsFor?.let { user ->
+        var draft by remember(user.id) { mutableStateOf(user.permissions) }
+        AlertDialog(
+            onDismissRequest = { permissionsFor = null },
+            title = { Text("صلاحيات ${user.fullName.ifBlank { user.username.orEmpty() }}", fontWeight = FontWeight.ExtraBold) },
+            text = {
+                Column(
+                    Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text("اختر النوافذ التي يستطيع هذا الحساب استخدامها.", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
+                    PERMISSION_OPTIONS.forEach { (key, label) ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .clickable { draft = draft + (key to !(draft[key] ?: false)) }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = draft[key] ?: false,
+                                onCheckedChange = { draft = draft + (key to it) },
+                                colors = CheckboxDefaults.colors(checkedColor = Gold, uncheckedColor = Muted, checkmarkColor = Background)
+                            )
+                            Text(label, color = Cream, fontSize = 12.sp, textAlign = TextAlign.Start)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch {
+                        runCatching { repository.adminSetPermissions(user.id, draft) }
+                            .onSuccess { message = "تم حفظ الصلاحيات."; permissionsFor = null }
+                            .onFailure { message = friendlyError(it) }
+                        reload()
+                    }
+                }) { Text("حفظ الصلاحيات", color = Gold, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { permissionsFor = null }) { Text("إلغاء", color = Muted) } }
+        )
     }
 
     deleteTarget?.let { target ->
@@ -2821,11 +3025,13 @@ private fun AdminUserCard(
     busy: Boolean,
     onApprove: () -> Unit,
     onReject: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onPermissions: () -> Unit
 ) {
     val isAdmin = user.role == "admin"
     val statusColor = when (user.status) { "approved" -> Mint; "rejected" -> Danger; else -> Gold }
     val statusText = when (user.status) { "approved" -> "معتمد"; "rejected" -> "مرفوض"; else -> "بانتظار الاعتماد" }
+    val granted = user.permissions.filterValues { it }.keys
 
     Card(colors = CardDefaults.cardColors(containerColor = SurfaceLight), shape = RoundedCornerShape(17.dp), border = BorderStroke(1.dp, Border)) {
         Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2840,10 +3046,20 @@ private fun AdminUserCard(
             if (isAdmin) {
                 Text("حساب مدير النظام — لا يمكن تعديله من هنا.", color = Color(0xFF85878E), fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start)
             } else {
+                if (user.role != "client") {
+                    Text(
+                        if (granted.isEmpty()) "لا توجد صلاحيات ممنوحة" else "الصلاحيات: ${granted.joinToString("، ") { permissionLabel(it) }}",
+                        color = if (granted.isEmpty()) Muted else Mint,
+                        fontSize = 10.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Start
+                    )
+                }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
                     AdminAction(if (busy) "..." else "اعتماد", Mint, !busy && user.status != "approved", Modifier.weight(1f), onApprove)
                     AdminAction("رفض", Color(0xFFE0B15A), !busy && user.status != "rejected", Modifier.weight(1f), onReject)
                     AdminAction("حذف", Danger, !busy, Modifier.weight(1f), onDelete)
+                }
+                if (user.role != "client") {
+                    AdminAction("الصلاحيات", Gold, !busy, Modifier.fillMaxWidth(), onPermissions)
                 }
             }
         }
@@ -2880,6 +3096,8 @@ private fun AdminSettingsScreen(
     var backupJson by remember { mutableStateOf<String?>(null) }
     var driveLinked by remember { mutableStateOf(DriveVault.isLinked(context)) }
     var driveFolderName by remember { mutableStateOf(DriveVault.folderName(context)) }
+    var driveFiles by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
+    var deleteDriveEntry by remember { mutableStateOf<DriveEntry?>(null) }
     var uploading by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
@@ -2890,6 +3108,9 @@ private fun AdminSettingsScreen(
                     gPass = json.optString("app_password")
                 }
             }
+        if (DriveVault.isLinked(context)) {
+            driveFiles = withContext(Dispatchers.IO) { DriveVault.list(context) }
+        }
         loaded = true
     }
 
@@ -2906,6 +3127,7 @@ private fun AdminSettingsScreen(
         if (uri != null && DriveVault.connect(context, uri)) {
             driveLinked = true
             driveFolderName = DriveVault.folderName(context)
+            scope.launch(Dispatchers.IO) { driveFiles = DriveVault.list(context) }
             onMessage("تم ربط مجلد Google Drive بنجاح — ستُنسخ إليه الملفات والنسخ الاحتياطية.")
         } else if (uri != null) {
             onMessage("تعذر ربط المجلد، اختر مجلدًا داخل Google Drive.")
@@ -2913,7 +3135,7 @@ private fun AdminSettingsScreen(
     }
 
     PageColumn {
-        Header("الإعدادات", "بيانات المكتب والنسخ الاحتياطي", onBack)
+        Header("الإعدادات", "حساب المكتب والمزامنة", onBack)
 
         AccountEditor(repository, data.profile, onRefresh, onMessage)
 
@@ -2951,45 +3173,84 @@ private fun AdminSettingsScreen(
                 PrimaryButton(if (uploading) "جارٍ الرفع..." else "نسخ احتياطي كامل إلى Drive", enabled = driveLinked && !uploading) {
                     uploading = true
                     scope.launch {
-                        runCatching { repository.buildBackup() }
-                            .onSuccess { json ->
-                                val name = "najjarlaw-backup-${System.currentTimeMillis()}.json"
-                                if (DriveVault.save(context, name, "application/json", json.toByteArray(Charsets.UTF_8))) {
-                                    onMessage("تم حفظ النسخة الاحتياطية في Google Drive.")
-                                } else {
-                                    onMessage("تعذر الحفظ في Drive، أعد ربط المجلد وحاول مرة أخرى.")
-                                }
-                            }
+                        val result = runCatching { DriveVault.autoSync(context, repository, data, forceBackup = true) }
                             .onFailure { onMessage(friendlyError(it)) }
+                            .getOrNull()
+                        if (result != null) {
+                            onMessage(
+                                if (result.backupSaved) "تم حفظ النسخة الاحتياطية في Google Drive."
+                                else "تعذر الحفظ في Drive، أعد ربط المجلد وحاول مرة أخرى."
+                            )
+                        }
                         uploading = false
                     }
                 }
 
-                SecondaryButton(if (uploading) "جارٍ رفع الملفات..." else "رفع جميع الملفات إلى Drive", enabled = driveLinked && !uploading) {
+                SecondaryButton(if (uploading) "جارٍ رفع الملفات..." else "مزامنة جميع الملفات إلى Drive", enabled = driveLinked && !uploading) {
                     uploading = true
                     scope.launch {
-                        var saved = 0
-                        var failed = 0
-                        val docs = data.documents.filter { !it.storagePath.isNullOrBlank() }
-                        docs.forEach { doc ->
-                            runCatching {
-                                val bytes = repository.downloadFile(doc.storagePath!!)
-                                val name = doc.fileName ?: (doc.title + extensionFor(doc.mimeType))
-                                DriveVault.save(context, name, doc.mimeType ?: "application/octet-stream", bytes)
-                            }.onSuccess { if (it) saved++ else failed++ }
-                                .onFailure { failed++ }
+                        val result = runCatching { DriveVault.autoSync(context, repository, data) }
+                            .onFailure { onMessage(friendlyError(it)) }
+                            .getOrNull()
+                        if (result != null) {
+                            onMessage(
+                                when {
+                                    result.saved == 0 && result.failed == 0 -> "كل الملفات مزامنة بالفعل مع Drive."
+                                    result.failed > 0 -> "تم رفع ${result.saved} ملف إلى Drive وتعذر رفع ${result.failed}."
+                                    else -> "تم رفع ${result.saved} ملف إلى Drive."
+                                }
+                            )
                         }
-                        val invoices = data.invoices.filter { !it.attachmentPath.isNullOrBlank() }
-                        invoices.forEach { invoice ->
-                            runCatching {
-                                val bytes = repository.downloadFile(invoice.attachmentPath!!)
-                                val name = invoice.attachmentName ?: ("invoice-${invoice.invoiceNumber}.pdf")
-                                DriveVault.save(context, name, invoice.attachmentMime ?: "application/pdf", bytes)
-                            }.onSuccess { if (it) saved++ else failed++ }
-                                .onFailure { failed++ }
-                        }
-                        if (saved == 0 && failed == 0) onMessage("لا توجد ملفات مرفوعة بعد.") else onMessage("تم رفع $saved ملف إلى Drive${if (failed > 0) " وتعذر رفع $failed" else ""}.")
+                        driveFiles = withContext(Dispatchers.IO) { DriveVault.list(context) }
                         uploading = false
+                    }
+                }
+
+                Text(
+                    "آخر نسخة احتياطية: ${if (DriveVault.lastBackupAt(context) == 0L) "لم تُنشأ بعد" else SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(Date(DriveVault.lastBackupAt(context)))} · " +
+                        "ملفات مزامنة: ${DriveVault.syncedCount(context)}",
+                    color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start
+                )
+
+                HorizontalDivider(color = Border)
+
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("ملفات Google Drive", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                    Text("تحديث", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
+                        scope.launch(Dispatchers.IO) { driveFiles = DriveVault.list(context) }
+                    })
+                }
+                if (driveFiles.isEmpty()) {
+                    Text("لا توجد ملفات في المجلد المرتبط بعد.", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
+                } else {
+                    driveFiles.take(40).forEach { entry ->
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .background(Surface, RoundedCornerShape(11.dp))
+                                .border(1.dp, Border, RoundedCornerShape(11.dp))
+                                .clickable {
+                                    if (!DriveVault.open(context, entry)) onMessage("لا يوجد تطبيق لعرض هذا الملف.")
+                                }
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(fileType(entry.mimeType), color = Gold, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                            Spacer(Modifier.width(7.dp))
+                            Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
+                                Text(entry.name, color = Cream, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start, maxLines = 1)
+                                Text(
+                                    "${formatSize(entry.size)} · ${if (entry.modifiedAt > 0) SimpleDateFormat("yyyy/MM/dd", Locale.US).format(Date(entry.modifiedAt)) else "—"}",
+                                    color = Muted, fontSize = 9.sp, textAlign = TextAlign.Start
+                                )
+                            }
+                            if (entry.size == 0L && entry.mimeType != DocumentsContract.Document.MIME_TYPE_DIR) {
+                                Text(
+                                    "حذف تالف",
+                                    color = Danger, fontSize = 9.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.clickable { deleteDriveEntry = entry }.padding(4.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -3010,7 +3271,7 @@ private fun AdminSettingsScreen(
                     SecondaryButton("نسخة عبر تطبيق Drive", modifier = Modifier.weight(1f)) {
                         scope.launch {
                             runCatching { repository.buildBackup() }
-                                .onSuccess { backupJson = it; createBackup.launch("najjarlaw-backup.json") }
+                                .onSuccess { backupJson = it; createBackup.launch("نسخة احتياطية - مكتب المحامي د.عبدالناصر النجار.json") }
                                 .onFailure { onMessage(friendlyError(it)) }
                         }
                     }
@@ -3028,10 +3289,27 @@ private fun AdminSettingsScreen(
             }
         }
 
-        SectionTitle("تخزين الملفات")
-        Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Border)) {
-            Text("جميع ملفات PDF والصور تُرفع إلى تخزين Supabase الخاص بالمكتب (bucket: documents) ويُحفظ نسخة منها في مجلد Google Drive المرتبط إن كان مفعّلًا، مع ارتباطها بالموكل والقضية والفاتورة.", color = Color(0xFFB7B9C0), fontSize = 11.sp, lineHeight = 18.sp, modifier = Modifier.fillMaxWidth().padding(14.dp), textAlign = TextAlign.Start)
-        }
+    }
+
+    deleteDriveEntry?.let { entry ->
+        AlertDialog(
+            onDismissRequest = { deleteDriveEntry = null },
+            title = { Text("حذف ملف تالف", fontWeight = FontWeight.ExtraBold) },
+            text = { Text("سيتم حذف «${entry.name}» نهائيًا من مجلد Google Drive لأنه بحجم 0 بايت ولا يمكن فتحه.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteDriveEntry = null
+                    scope.launch(Dispatchers.IO) {
+                        val ok = DriveVault.delete(context, entry)
+                        driveFiles = DriveVault.list(context)
+                        withContext(Dispatchers.Main) {
+                            onMessage(if (ok) "تم حذف الملف التالف." else "تعذر حذف الملف.")
+                        }
+                    }
+                }) { Text("حذف", color = Danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { deleteDriveEntry = null }) { Text("إلغاء", color = Muted) } }
+        )
     }
 }
 
@@ -3181,10 +3459,11 @@ private fun AccountEditor(
 // ============================================================
 //  Helpers
 // ============================================================
-private fun firstName(profile: Profile?): String =
-    profile?.fullName?.trim()?.split(" ")?.firstOrNull()?.ifBlank { null }
-        ?: profile?.username?.takeIf { it.isNotBlank() }
-        ?: "مستخدم"
+/** True when the signed-in account may use a window (admin, or a granted permission). */
+private fun PortalData.can(key: String): Boolean =
+    isAdmin ||
+        profile?.permissions?.get("admin") == true ||
+        profile?.permissions?.get(key) == true
 
 private fun friendlyError(error: Throwable): String {
     val message = error.message.orEmpty()
@@ -3226,7 +3505,8 @@ private fun friendlyError(error: Throwable): String {
 
 private fun roleLabel(role: String): String = when (role) {
     "admin" -> "مدير النظام"
-    "lawyer", "assistant" -> "فريق المكتب"
+    "assistant" -> "مساعد"
+    "lawyer" -> "محامٍ"
     else -> "موكل"
 }
 
@@ -3435,7 +3715,14 @@ private fun buildStatementPdf(
     }
     pdf.balancesList(balances)
 
-    return pdf.writeToFile(File(context.cacheDir, "opened"))
+    val reportName = if (grouped.size == 1 && !clientName.isNullOrBlank()) {
+        "كشف حساب الموكل ($clientName)"
+    } else if (clientName.isNullOrBlank()) {
+        "كشف حساب (كافة الموكلين)"
+    } else {
+        "كشف حساب الموكل ($clientName)"
+    }
+    return pdf.writeToFile(File(context.cacheDir, "opened"), reportName)
 }
 
 /**
@@ -3566,14 +3853,20 @@ private class StatementPdf(private val context: Context) {
         startPage()
         val logo = runCatching { BitmapFactory.decodeResource(context.resources, R.drawable.logo) }.getOrNull()
         if (logo != null) {
-            val logoHeight = 58f
+            val logoHeight = 76f
             val logoWidth = logoHeight * logo.width / logo.height
             val scaled = Bitmap.createScaledBitmap(logo, logoWidth.toInt(), logoHeight.toInt(), true)
             canvas!!.drawBitmap(scaled, (pageWidth - logoWidth) / 2f, y, null)
-            y += logoHeight + 6f
+            y += logoHeight + 8f
         }
-        paragraph(OFFICE_NAME, 16f, isBold = true, align = TextLayout.Alignment.ALIGN_CENTER, leading = 2f)
-        paragraph(OFFICE_NAME_EN, 9f, color = goldInk, align = TextLayout.Alignment.ALIGN_CENTER, leading = 8f)
+        paragraph(OFFICE_NAME, 17f, isBold = true, align = TextLayout.Alignment.ALIGN_CENTER, leading = 2f)
+        paragraph(OFFICE_NAME_EN, 10f, color = goldInk, align = TextLayout.Alignment.ALIGN_CENTER, leading = 6f)
+        val goldLine = Paint().apply {
+            color = goldBg
+            strokeWidth = 1.4f
+        }
+        canvas!!.drawLine(margin, y, margin + contentWidth, y, goldLine)
+        y += 10f
         divider()
         paragraph("كشف حساب مالي تفصيلي", 13.5f, isBold = true, align = TextLayout.Alignment.ALIGN_CENTER, leading = 2f)
         val stamp = SimpleDateFormat("yyyy/MM/dd HH:mm", Locale.US).format(Date())
@@ -3640,11 +3933,11 @@ private class StatementPdf(private val context: Context) {
         }
     }
 
-    fun writeToFile(directory: File): File {
+    fun writeToFile(directory: File, reportName: String): File {
         closePage()
         directory.mkdirs()
         val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-        val file = File(directory, "statement-$stamp.pdf")
+        val file = File(directory, "$reportName - $stamp.pdf")
         file.outputStream().use { document.writeTo(it) }
         document.close()
         return file
@@ -3744,12 +4037,22 @@ private fun shareBackup(context: Context, json: String, email: String) {
     context.startActivity(Intent.createChooser(intent, "إرسال النسخة الاحتياطية").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
 
+private data class DriveEntry(
+    val uri: Uri,
+    val name: String,
+    val size: Long,
+    val mimeType: String,
+    val modifiedAt: Long
+)
+
+private data class DriveSyncResult(val saved: Int, val failed: Int, val backupSaved: Boolean)
+
 /**
  * Minimal Google Drive bridge built on the Storage Access Framework.
  *
  * The administrator picks a Google Drive folder once; its tree URI is persisted
- * and every PDF/image plus the full JSON backup can then be written straight
- * into that folder through the Drive document provider.
+ * and every PDF/image plus the full JSON backup is written straight into that
+ * folder through the Drive document provider.
  */
 private object DriveVault {
     private const val PREFS = "najjarlaw_drive"
@@ -3764,11 +4067,22 @@ private object DriveVault {
 
     fun isLinked(context: Context): Boolean = treeUri(context) != null
 
+    /** True when the persisted Drive folder permission is still granted. */
+    fun hasAccess(context: Context): Boolean {
+        val tree = treeUri(context) ?: return false
+        return context.contentResolver.persistedUriPermissions.any { it.uri == tree && it.isWritePermission }
+    }
+
     fun treeUri(context: Context): Uri? =
         prefs(context).getString(KEY_TREE, null)?.takeIf { it.isNotBlank() }?.let(Uri::parse)
 
     fun folderName(context: Context): String =
         prefs(context).getString(KEY_NAME, "").orEmpty()
+
+    fun lastBackupAt(context: Context): Long = prefs(context).getLong(KEY_LAST_BACKUP, 0L)
+
+    fun syncedCount(context: Context): Int =
+        prefs(context).getStringSet(KEY_SYNCED, null)?.size ?: 0
 
     fun connect(context: Context, uri: Uri): Boolean = runCatching {
         context.contentResolver.takePersistableUriPermission(
@@ -3795,8 +4109,8 @@ private object DriveVault {
         prefs(context).edit().remove(KEY_TREE).remove(KEY_NAME).apply()
     }
 
-    /** Writes [bytes] as a new file inside the linked Drive folder. */
-    fun save(context: Context, name: String, mimeType: String, bytes: ByteArray): Boolean = runCatching {
+    /** Writes [bytes] as a new file inside the linked Drive folder, verifying the write. */
+    fun save(context: Context, name: String, mimeType: String, bytes: ByteArray): Boolean {
         val tree = treeUri(context) ?: return false
         val resolver = context.contentResolver
         val parent = DocumentsContract.buildDocumentUriUsingTree(
@@ -3804,59 +4118,140 @@ private object DriveVault {
             DocumentsContract.getTreeDocumentId(tree)
         )
         val safeMime = mimeType.ifBlank { "application/octet-stream" }
-        val docUri = DocumentsContract.createDocument(resolver, parent, safeMime, safeFileName(name, safeMime))
-            ?: return false
-        resolver.openOutputStream(docUri)?.use { it.write(bytes) } ?: return false
+        val docUri = runCatching {
+            DocumentsContract.createDocument(resolver, parent, safeMime, safeFileName(name, safeMime))
+        }.getOrNull() ?: return false
+        val written = runCatching {
+            resolver.openOutputStream(docUri, "w")?.use { out ->
+                out.write(bytes)
+                out.flush()
+            } ?: return@runCatching false
+            true
+        }.getOrDefault(false)
+        if (!written) {
+            // Never leave an empty 0-byte file behind in Drive.
+            runCatching { DocumentsContract.deleteDocument(resolver, docUri) }
+            return false
+        }
+        return true
+    }
+
+    /** Lists the files currently stored in the linked Drive folder. */
+    fun list(context: Context): List<DriveEntry> {
+        val tree = treeUri(context) ?: return emptyList()
+        val resolver = context.contentResolver
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(
+            tree, DocumentsContract.getTreeDocumentId(tree)
+        )
+        val entries = ArrayList<DriveEntry>()
+        runCatching {
+            resolver.query(
+                children,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_SIZE,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED
+                ),
+                null, null, null
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val id = cursor.getString(0) ?: continue
+                    entries.add(
+                        DriveEntry(
+                            uri = DocumentsContract.buildDocumentUriUsingTree(tree, id),
+                            name = cursor.getString(1) ?: "ملف",
+                            size = if (cursor.isNull(2)) 0L else cursor.getLong(2),
+                            mimeType = cursor.getString(3) ?: "application/octet-stream",
+                            modifiedAt = if (cursor.isNull(4)) 0L else cursor.getLong(4)
+                        )
+                    )
+                }
+            }
+        }
+        return entries.sortedByDescending { it.modifiedAt }
+    }
+
+    fun open(context: Context, entry: DriveEntry): Boolean = runCatching {
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(entry.uri, entry.mimeType)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
         true
     }.getOrDefault(false)
 
+    fun delete(context: Context, entry: DriveEntry): Boolean = runCatching {
+        DocumentsContract.deleteDocument(context.contentResolver, entry.uri)
+    }.getOrDefault(false)
+
     /**
-     * Mirrors every file that is not yet in Drive, and writes a fresh JSON backup
-     * at most once every 24 hours. Runs after a successful admin refresh.
+     * Mirrors every file that is not yet in Drive (incoming, outgoing and
+     * archived), and writes a fresh JSON backup at most once every 24 hours.
      */
-    suspend fun autoSync(context: Context, repository: LawRepository, data: PortalData) {
-        if (!isLinked(context)) return
+    suspend fun autoSync(
+        context: Context,
+        repository: LawRepository,
+        data: PortalData,
+        forceBackup: Boolean = false
+    ): DriveSyncResult {
+        if (!isLinked(context)) return DriveSyncResult(0, 0, false)
         val prefs = prefs(context)
-        val synced = (prefs.getStringSet(KEY_SYNCED, null)?.toMutableSet() ?: mutableSetOf())
+        val synced = prefs.getStringSet(KEY_SYNCED, null)?.toMutableSet() ?: mutableSetOf()
 
         val pending = LinkedHashMap<String, Pair<String, String>>()
+        fun add(path: String?, name: String, mime: String?) {
+            if (path.isNullOrBlank()) return
+            pending.putIfAbsent(path, name to (mime ?: "application/octet-stream"))
+        }
         data.documents.forEach { doc ->
-            val path = doc.storagePath ?: return@forEach
-            pending.putIfAbsent(path, (doc.fileName ?: doc.title) to (doc.mimeType ?: "application/octet-stream"))
+            add(doc.storagePath, "${doc.title} - ${doc.clientName ?: "بدون موكل"}", doc.mimeType)
+        }
+        runCatching { repository.loadArchivedDocuments() }.getOrDefault(emptyList()).forEach { doc ->
+            add(doc.storagePath, "${doc.title} - ${doc.clientName ?: "بدون موكل"} (مؤرشف)", doc.mimeType)
         }
         data.invoices.forEach { invoice ->
-            val path = invoice.attachmentPath ?: return@forEach
-            pending.putIfAbsent(path, (invoice.attachmentName ?: "invoice") to (invoice.attachmentMime ?: "application/pdf"))
+            add(invoice.attachmentPath, "فاتورة ${invoice.invoiceNumber} - ${invoice.clientName ?: "بدون موكل"}", invoice.attachmentMime)
         }
         data.consultations.forEach { consultation ->
-            val path = consultation.attachmentPath ?: return@forEach
-            pending.putIfAbsent(path, (consultation.attachmentName ?: "consultation") to (consultation.attachmentMime ?: "application/octet-stream"))
+            add(consultation.attachmentPath, "استشارة - ${consultation.clientName ?: "موكل"} - ${consultation.subject}", consultation.attachmentMime)
         }
 
-        var syncedChanged = false
+        var saved = 0
+        var failed = 0
         pending.forEach { (path, meta) ->
             if (synced.contains(path)) return@forEach
             val ok = runCatching {
                 val bytes = repository.downloadFile(path)
-                if (bytes.isEmpty()) false else save(context, meta.first, meta.second, bytes)
+                bytes.isNotEmpty() && save(context, meta.first, meta.second, bytes)
             }.getOrDefault(false)
             if (ok) {
                 synced.add(path)
-                syncedChanged = true
+                saved++
+            } else {
+                failed++
             }
         }
-        if (syncedChanged) prefs.edit().putStringSet(KEY_SYNCED, synced).apply()
+        if (saved > 0) prefs.edit().putStringSet(KEY_SYNCED, synced).apply()
 
+        var backupSaved = false
         val now = System.currentTimeMillis()
-        if (now - prefs.getLong(KEY_LAST_BACKUP, 0L) >= BACKUP_INTERVAL_MS) {
-            runCatching {
+        if (forceBackup || now - prefs.getLong(KEY_LAST_BACKUP, 0L) >= BACKUP_INTERVAL_MS) {
+            backupSaved = runCatching {
                 val json = repository.buildBackup()
                 val stamp = SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
-                save(context, "najjarlaw-backup-$stamp.json", "application/json", json.toByteArray(Charsets.UTF_8))
-            }.onSuccess {
-                prefs.edit().putLong(KEY_LAST_BACKUP, now).apply()
-            }
+                save(
+                    context,
+                    "نسخة احتياطية - مكتب المحامي د.عبدالناصر النجار - $stamp.json",
+                    "application/json",
+                    json.toByteArray(Charsets.UTF_8)
+                )
+            }.getOrDefault(false)
+            if (backupSaved) prefs.edit().putLong(KEY_LAST_BACKUP, now).apply()
         }
+        return DriveSyncResult(saved, failed, backupSaved)
     }
 
     private fun safeFileName(name: String, mimeType: String): String {
