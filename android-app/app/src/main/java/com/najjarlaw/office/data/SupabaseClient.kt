@@ -6,8 +6,10 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.UUID
 
 object SupabaseConfig {
     const val URL = "https://tkppgneehnkxtbofonhd.supabase.co"
@@ -34,12 +36,21 @@ class SupabaseException(val statusCode: Int, val serverMessage: String) :
  */
 class SupabaseClient(context: Context) {
 
+    private val appContext = context.applicationContext
+
     private val prefs =
-        context.applicationContext.getSharedPreferences("najjarlaw_session", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("najjarlaw_session", Context.MODE_PRIVATE)
+
+    /**
+     * Marker stored outside the backup set. A reinstalled app can get its
+     * SharedPreferences restored by Android, but this file is never restored,
+     * so a restored session is detected and discarded instead of auto-login.
+     */
+    private val installMarker = File(appContext.noBackupFilesDir, "najjarlaw_install.id")
 
     /** Small persistent cache that turns a username/phone into the internal login e-mail. */
     private val loginPrefs =
-        context.applicationContext.getSharedPreferences("najjarlaw_login_cache", Context.MODE_PRIVATE)
+        appContext.getSharedPreferences("najjarlaw_login_cache", Context.MODE_PRIVATE)
 
     @Volatile
     private var loginCache: MutableMap<String, String> = HashMap()
@@ -49,6 +60,13 @@ class SupabaseClient(context: Context) {
         private set
 
     private fun readSession(): SupabaseSession? {
+        if (!installMarker.exists()) {
+            // First run on this installation: create the marker and never trust
+            // session data that may have arrived from a backup.
+            runCatching { installMarker.writeText(UUID.randomUUID().toString()) }
+            prefs.edit().clear().apply()
+            return null
+        }
         val token = prefs.getString("access_token", null) ?: return null
         val refresh = prefs.getString("refresh_token", null) ?: return null
         val userId = prefs.getString("user_id", null) ?: return null
