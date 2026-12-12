@@ -23,6 +23,13 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -55,6 +62,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -214,22 +223,56 @@ private fun NajjarLawRoot() {
 
 @Composable
 private fun SplashScreen() {
-    val pulse = remember { Animatable(1f) }
+    val scale = remember { Animatable(0.55f) }
+    val alpha = remember { Animatable(0f) }
+    val flash = remember { Animatable(0f) }
+    var introDone by remember { mutableStateOf(false) }
+
     LaunchedEffect(Unit) {
-        while (true) {
-            pulse.animateTo(1.12f, animationSpec = tween(650))
-            pulse.animateTo(1f, animationSpec = tween(650))
-        }
+        // Comes from far away: small and nearly transparent.
+        launch { alpha.animateTo(1f, animationSpec = tween(600)) }
+        scale.animateTo(1.16f, animationSpec = tween(650, easing = FastOutSlowInEasing))
+        // Overshoots, then settles.
+        scale.animateTo(1f, animationSpec = spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessLow))
+        // Short golden flash once it is fully visible.
+        flash.animateTo(1f, animationSpec = tween(150))
+        flash.animateTo(0.35f, animationSpec = tween(500))
+        introDone = true
     }
+
+    val infinite = rememberInfiniteTransition(label = "splash")
+    val pulseScale by infinite.animateFloat(
+        1f, 1.05f,
+        infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulseScale"
+    )
+    val pulseGlow by infinite.animateFloat(
+        0.25f, 0.6f,
+        infiniteRepeatable(tween(1500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "pulseGlow"
+    )
+    val shownScale = if (introDone) scale.value * pulseScale else scale.value
+    val glowAlpha = if (introDone) pulseGlow else flash.value
+
     Box(Modifier.fillMaxSize().background(Background)) {
+        // Golden glow under the logo.
+        Box(
+            Modifier.align(Alignment.Center).size(320.dp)
+                .graphicsLayer { this.alpha = glowAlpha }
+                .background(
+                    Brush.radialGradient(listOf(Gold.copy(alpha = 0.55f), Color.Transparent)),
+                    CircleShape
+                )
+        )
         Image(
             painter = painterResource(R.drawable.logo),
             contentDescription = "شعار المكتب",
             contentScale = ContentScale.Fit,
-            modifier = Modifier.fillMaxWidth(0.86f).align(Alignment.Center)
+            modifier = Modifier.fillMaxWidth(0.8f).align(Alignment.Center)
                 .graphicsLayer {
-                    scaleX = pulse.value
-                    scaleY = pulse.value
+                    scaleX = shownScale
+                    scaleY = shownScale
+                    this.alpha = alpha.value
                 }
         )
         Column(
@@ -819,14 +862,14 @@ private fun PageColumn(modifier: Modifier = Modifier, content: @Composable Colum
 @Composable
 private fun BrandHeader(subtitle: String? = null) {
     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Image(painter = painterResource(R.drawable.logo), contentDescription = "شعار المكتب", modifier = Modifier.size(70.dp))
+        Image(painter = painterResource(R.drawable.logo), contentDescription = "شعار المكتب", modifier = Modifier.size(76.dp))
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
             if (subtitle != null) {
                 Text(subtitle, color = Muted, fontSize = 11.sp, textAlign = TextAlign.Start, maxLines = 1)
             }
-            Text(OFFICE_NAME, color = Cream, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start, maxLines = 1)
-            Text(OFFICE_NAME_EN, color = Gold, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Start, maxLines = 1)
+            Text(OFFICE_NAME, color = Cream, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start, maxLines = 1)
+            Text(OFFICE_NAME_EN, color = Gold, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Start, maxLines = 1)
         }
     }
 }
@@ -917,29 +960,29 @@ private fun HomeScreen(
         SectionTitle(if (isAdmin) "إجراء قضائي سريع" else "الإجراءات السريعة")
         if (isAdmin) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                if (canAccess("cases")) QuickAction("قضية جديدة", "⚖", Modifier.weight(1f)) { onNavigate(Tab.Cases) }
-                if (canAccess("clients")) QuickAction("موكل جديد", "👤", Modifier.weight(1f)) { onNavigate(Tab.Clients) }
-                if (canAccess("cases")) QuickAction("جلسة", "🗓", Modifier.weight(1f)) { onOpenSub("calendar") }
+                if (canAccess("cases")) QuickAction("قضية جديدة", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_new_case) { onNavigate(Tab.Cases) }
+                if (canAccess("clients")) QuickAction("موكل جديد", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_new_client) { onNavigate(Tab.Clients) }
+                if (canAccess("cases")) QuickAction("جلسة", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_session) { onOpenSub("calendar") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                if (canAccess("documents")) QuickAction("مستند", "▤", Modifier.weight(1f)) { onNavigate(Tab.Documents) }
-                if (canAccess("finance")) QuickAction("فاتورة/دفعة", "﷼", Modifier.weight(1f)) { onOpenSub("finance") }
-                if (canAccess("consultations")) QuickAction("استشارة", "✉", Modifier.weight(1f)) { onOpenSub("consultations") }
+                if (canAccess("documents")) QuickAction("مستند", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_document) { onNavigate(Tab.Documents) }
+                if (canAccess("finance")) QuickAction("فاتورة/دفعة", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_invoice) { onOpenSub("finance") }
+                if (canAccess("consultations")) QuickAction("استشارة", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_consultation) { onOpenSub("consultations") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                if (canAccess("archive")) QuickAction("الأرشيف", "🗄", Modifier.weight(1f)) { onOpenSub("archive") }
-                if (canAccess("users")) QuickAction("إدارة المستخدمين", "⚙", Modifier.weight(1f)) { onOpenSub("users") }
-                if (canAccess("settings")) QuickAction("الإعدادات", "🔧", Modifier.weight(1f)) { onOpenSub("settings") }
+                if (canAccess("archive")) QuickAction("الأرشيف", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_archive) { onOpenSub("archive") }
+                if (canAccess("users")) QuickAction("إدارة المستخدمين", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_users) { onOpenSub("users") }
+                if (canAccess("settings")) QuickAction("الإعدادات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_settings) { onOpenSub("settings") }
             }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                QuickAction("قضاياي", "⚖", Modifier.weight(1f)) { onOpenSub("mycases") }
-                QuickAction("جلساتي", "🗓", Modifier.weight(1f)) { onOpenSub("agenda") }
-                QuickAction("ملفاتي", "▤", Modifier.weight(1f)) { onNavigate(Tab.Documents) }
+                QuickAction("قضاياي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_new_case) { onOpenSub("mycases") }
+                QuickAction("جلساتي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_session) { onOpenSub("agenda") }
+                QuickAction("ملفاتي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_document) { onNavigate(Tab.Documents) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                QuickAction("إعداداتي", "👤", Modifier.weight(1f)) { onNavigate(Tab.Profile) }
-                QuickAction("الاستشارات", "✉", Modifier.weight(1f)) { onOpenSub("consultations") }
+                QuickAction("إعداداتي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_settings) { onNavigate(Tab.Profile) }
+                QuickAction("الاستشارات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_consultation) { onOpenSub("consultations") }
                 QuickAction("الإشعارات", "🔔", Modifier.weight(1f)) { onNavigate(Tab.Profile) }
             }
         }
@@ -1203,17 +1246,50 @@ private fun Stat(value: String, label: String) {
 }
 
 @Composable
-private fun QuickAction(label: String, icon: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun QuickAction(
+    label: String,
+    icon: String = "",
+    modifier: Modifier = Modifier,
+    iconRes: Int? = null,
+    onClick: () -> Unit
+) {
     Card(
-        modifier = modifier.height(100.dp).clickable(onClick = onClick),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF1A1C22)),
+        modifier = modifier.height(100.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color.White.copy(alpha = 0.10f), Color.White.copy(alpha = 0.03f))
+                )
+            )
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
         shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color(0xFF2B2D34))
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
     ) {
-        Column(Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(icon, color = Gold, fontSize = 24.sp, maxLines = 1)
-            Spacer(Modifier.height(4.dp))
-            Text(label, color = Color(0xFFEAE6DD), fontSize = 11.sp, lineHeight = 15.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2)
+        Column(
+            Modifier.fillMaxSize().padding(10.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            if (iconRes != null) {
+                Image(
+                    painter = painterResource(iconRes),
+                    contentDescription = label,
+                    modifier = Modifier.size(32.dp)
+                )
+            } else {
+                Text(icon, color = Gold, fontSize = 26.sp, maxLines = 1)
+            }
+            Spacer(Modifier.height(5.dp))
+            Text(
+                label,
+                color = Color(0xFFEAE6DD),
+                fontSize = 11.sp,
+                lineHeight = 15.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 2
+            )
         }
     }
 }
@@ -1632,7 +1708,7 @@ private fun ClientsScreen(
     PageColumn {
         Header("الموكلون", "دليل الموكلين")
         SectionBanner(data.clients.size.twoDigits(), "إجمالي الموكلين", "يمكنك إنشاء حساب موكل معتمد مباشرة")
-        PrimaryButton(if (showAdd) "إغلاق النموذج" else "زر موكل جديد") { showAdd = !showAdd }
+        PrimaryButton(if (showAdd) "إغلاق النموذج" else "إضافة موكل جديد") { showAdd = !showAdd }
 
         if (showAdd) {
             InputCard {
@@ -1641,9 +1717,10 @@ private fun ClientsScreen(
                 AppField(username, { username = it }, "اسم المستخدم للدخول")
                 AppField(phone, { phone = it }, "رقم الجوال", KeyboardType.Phone)
                 AppField(password, { password = it }, "كلمة المرور", KeyboardType.Password)
+                Text("كلمة المرور: 4 أحرف على الأقل", color = Muted, fontSize = 9.sp, textAlign = TextAlign.Start)
                 AppField(code, { code = it }, "رقم/كود الملف (اختياري)")
                 AppField(notes, { notes = it }, "ملاحظات (اختياري)", singleLine = false)
-                PrimaryButton(if (busy) "جارٍ الإنشاء..." else "إنشاء حساب الموكل", enabled = !busy && fullName.isNotBlank() && username.trim().length >= 3 && phone.trim().length >= 7 && password.length >= 6) {
+                PrimaryButton(if (busy) "جارٍ الإنشاء..." else "إنشاء حساب الموكل", enabled = !busy && fullName.isNotBlank() && username.trim().length >= 3 && phone.trim().length >= 7 && password.length >= 4) {
                     busy = true
                     scope.launch {
                         runCatching { repository.adminCreateClient(fullName, username, phone, password) }
