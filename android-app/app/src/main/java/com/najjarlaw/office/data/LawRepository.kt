@@ -321,7 +321,8 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         caseId: String?,
         targetClientId: String?,
         direction: String,
-        file: PickedFile?
+        file: PickedFile?,
+        onProgress: ((Float) -> Unit)? = null
     ): Boolean {
         val userId = uid ?: return false
         val owner = targetClientId?.takeIf { it.isNotBlank() } ?: userId
@@ -337,7 +338,7 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
 
         if (file != null) {
             val path = "${owner}/${UUID.randomUUID()}_${sanitizeFileName(file.name)}"
-            client.uploadObject(path, file.bytes, file.mimeType.ifBlank { "application/octet-stream" })
+            client.uploadObject(path, file.bytes, file.mimeType.ifBlank { "application/octet-stream" }, onProgress)
             payload.put("storage_path", path)
             payload.put("file_name", file.name)
             payload.put("mime_type", file.mimeType.ifBlank { "application/octet-stream" })

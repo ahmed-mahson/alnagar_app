@@ -206,7 +206,12 @@ class SupabaseClient(context: Context) {
     }
 
     /** Uploads raw bytes to the private documents bucket (path uses forward slashes). */
-    suspend fun uploadObject(path: String, bytes: ByteArray, contentType: String): String =
+    suspend fun uploadObject(
+        path: String,
+        bytes: ByteArray,
+        contentType: String,
+        onProgress: ((Float) -> Unit)? = null
+    ): String =
         withContext(Dispatchers.IO) {
             val encoded = encodePath(path)
             requestBytes(
@@ -214,7 +219,8 @@ class SupabaseClient(context: Context) {
                 path = "/storage/v1/object/${SupabaseConfig.DOCUMENTS_BUCKET}/$encoded",
                 bytes = bytes,
                 contentType = contentType,
-                extraHeaders = mapOf("x-upsert" to "true")
+                extraHeaders = mapOf("x-upsert" to "true"),
+                onProgress = onProgress
             )
         }
 
@@ -442,7 +448,8 @@ class SupabaseClient(context: Context) {
         bytes: ByteArray,
         contentType: String,
         allowRefresh: Boolean = true,
-        extraHeaders: Map<String, String> = emptyMap()
+        extraHeaders: Map<String, String> = emptyMap(),
+        onProgress: ((Float) -> Unit)? = null
     ): String {
         val bearer = session?.accessToken ?: SupabaseConfig.PUBLISHABLE_KEY
         val connection = (URL(SupabaseConfig.URL + path).openConnection() as HttpURLConnection).apply {
@@ -459,13 +466,22 @@ class SupabaseClient(context: Context) {
         }
 
         return try {
-            connection.outputStream.use { output -> output.write(bytes) }
+            connection.outputStream.use { output ->
+                val chunk = 64 * 1024
+                var sent = 0
+                while (sent < bytes.size) {
+                    val count = minOf(chunk, bytes.size - sent)
+                    output.write(bytes, sent, count)
+                    sent += count
+                    onProgress?.invoke(sent.toFloat() / bytes.size.coerceAtLeast(1))
+                }
+            }
             val code = connection.responseCode
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
             if (code == 401 && allowRefresh && refreshSession(bearer)) {
                 connection.disconnect()
-                return requestBytes(method, path, bytes, contentType, allowRefresh = false, extraHeaders = extraHeaders)
+                return requestBytes(method, path, bytes, contentType, allowRefresh = false, extraHeaders = extraHeaders, onProgress = onProgress)
             }
             if (code !in 200..299) {
                 throw SupabaseException(code, text)

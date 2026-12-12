@@ -2,6 +2,8 @@ package com.najjarlaw.office
 
 import android.content.Context
 import android.content.Intent
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -9,6 +11,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
@@ -86,6 +89,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.core.content.FileProvider
+import androidx.core.app.NotificationCompat
 import androidx.core.content.res.ResourcesCompat
 import com.najjarlaw.office.data.ArchiveRecord
 import com.najjarlaw.office.data.CaseRecord
@@ -174,8 +178,58 @@ private val AppTypography: Typography = with(Typography()) {
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ensureNotificationChannel(this)
         setContent { NajjarLawRoot() }
     }
+}
+
+private const val NOTIF_CHANNEL_ID = "office_notifications"
+
+/** Creates the office notification channel with the custom chime as its sound. */
+private fun ensureNotificationChannel(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    if (manager.getNotificationChannel(NOTIF_CHANNEL_ID) != null) return
+    val channel = NotificationChannel(
+        NOTIF_CHANNEL_ID,
+        "إشعارات المكتب",
+        NotificationManager.IMPORTANCE_HIGH
+    ).apply {
+        description = "إشعارات الفواتير والاستشارات والمستندات"
+        val sound = Uri.parse("android.resource://${context.packageName}/${R.raw.notification_chime}")
+        val attrs = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+            .build()
+        setSound(sound, attrs)
+        enableVibration(true)
+    }
+    manager.createNotificationChannel(channel)
+}
+
+/** Posts a system notification (custom tone) or falls back to the in-app chime. */
+private fun announceNotification(context: Context, id: String, title: String, body: String?) {
+    val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+    val canPost = Build.VERSION.SDK_INT < 33 ||
+        context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+        android.content.pm.PackageManager.PERMISSION_GRANTED
+    if (!canPost || !manager.areNotificationsEnabled()) {
+        playNotificationSound(context)
+        return
+    }
+    val sound = Uri.parse("android.resource://${context.packageName}/${R.raw.notification_chime}")
+    val builder = NotificationCompat.Builder(context, NOTIF_CHANNEL_ID)
+        .setSmallIcon(R.drawable.ic_stat_office)
+        .setContentTitle(title)
+        .setContentText(body.orEmpty())
+        .setStyle(NotificationCompat.BigTextStyle().bigText(body.orEmpty()))
+        .setAutoCancel(true)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        builder.setSound(sound)
+    }
+    runCatching { manager.notify(id.hashCode(), builder.build()) }
+        .onFailure { playNotificationSound(context) }
 }
 
 @Composable
@@ -190,6 +244,15 @@ private fun NajjarLawRoot() {
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(1800)
         showSplash = false
+    }
+    val notificationsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationsPermission.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        }
     }
 
     MaterialTheme(
@@ -700,14 +763,14 @@ private fun NajjarLawApp(
         }
     }
 
-    // Custom chime whenever a new notification arrives.
+    // Alert (notification + custom chime) whenever a new notification arrives.
     var lastNotificationId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(data.notifications.firstOrNull()?.id) {
-        val newest = data.notifications.firstOrNull()?.id
-        if (newest != null && lastNotificationId != null && newest != lastNotificationId) {
-            playNotificationSound(context)
+        val newest = data.notifications.firstOrNull()
+        if (newest != null && lastNotificationId != null && newest.id != lastNotificationId) {
+            announceNotification(context, newest.id, newest.title, newest.body)
         }
-        lastNotificationId = newest
+        lastNotificationId = newest?.id
     }
 
     val tabs = if (isAdmin || staffView) {
@@ -1146,6 +1209,29 @@ private fun PrimaryButton(text: String, modifier: Modifier = Modifier, enabled: 
         colors = ButtonDefaults.buttonColors(containerColor = Gold, contentColor = Background),
         shape = RoundedCornerShape(13.dp)
     ) { Text(text, fontWeight = FontWeight.ExtraBold) }
+}
+
+@Composable
+private fun UploadProgressButton(progress: Float, text: String, modifier: Modifier = Modifier) {
+    val fraction = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier.fillMaxWidth().height(48.dp)
+            .clip(RoundedCornerShape(13.dp))
+            .background(Color(0xFF2A2415))
+            .border(1.dp, Gold.copy(alpha = 0.55f), RoundedCornerShape(13.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            Modifier.fillMaxHeight().fillMaxWidth(fraction)
+                .align(Alignment.CenterStart)
+                .background(Gold)
+        )
+        Text(
+            text,
+            color = if (fraction > 0.55f) Background else Gold,
+            fontWeight = FontWeight.ExtraBold
+        )
+    }
 }
 
 @Composable
@@ -1962,6 +2048,7 @@ private fun DocumentsScreen(
     var direction by remember { mutableStateOf("to_client") }
     var picked by remember { mutableStateOf<PickedFile?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var uploadProgress by remember { mutableStateOf(0f) }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -1993,32 +2080,38 @@ private fun DocumentsScreen(
                     StatusChips(listOf("to_client" to "إلى الموكل", "to_admin" to "من الموكل"), direction) { direction = it }
                 }
                 FilePickerField(picked, onPick = { picker.launch(arrayOf("application/pdf", "image/*")) }, onClear = { picked = null })
-                PrimaryButton(if (busy) "جارٍ الرفع..." else "حفظ المستند", enabled = !busy && title.isNotBlank() && picked != null) {
-                    busy = true
-                    scope.launch {
-                        runCatching {
-                            repository.createDocument(
-                                title = title,
-                                category = category,
-                                caseId = caseId.ifBlank { null },
-                                targetClientId = if (isAdmin) clientId.ifBlank { data.clients.firstOrNull()?.id } else null,
-                                direction = if (isAdmin) direction else "to_admin",
-                                file = picked
-                            )
-                        }.onSuccess {
-                            onMessage("تم حفظ المستند بنجاح.")
-                            if (isAdmin && picked != null && DriveVault.isLinked(context)) {
-                                val mirror = picked!!
-                                val ownerId = clientId.ifBlank { data.clients.firstOrNull()?.id }
-                                val ownerName = data.clients.firstOrNull { it.id == ownerId }?.fullName ?: "بدون موكل"
-                                scope.launch(Dispatchers.IO) {
-                                    DriveVault.save(context, "${title.trim()} - $ownerName", mirror.mimeType, mirror.bytes)
+                if (busy) {
+                    UploadProgressButton(progress = uploadProgress, text = "جارٍ الرفع...")
+                } else {
+                    PrimaryButton("حفظ المستند", enabled = title.isNotBlank() && picked != null) {
+                        uploadProgress = 0f
+                        busy = true
+                        scope.launch {
+                            runCatching {
+                                repository.createDocument(
+                                    title = title,
+                                    category = category,
+                                    caseId = caseId.ifBlank { null },
+                                    targetClientId = if (isAdmin) clientId.ifBlank { data.clients.firstOrNull()?.id } else null,
+                                    direction = if (isAdmin) direction else "to_admin",
+                                    file = picked,
+                                    onProgress = { uploadProgress = it }
+                                )
+                            }.onSuccess {
+                                onMessage("تم حفظ المستند بنجاح.")
+                                if (isAdmin && picked != null && DriveVault.isLinked(context)) {
+                                    val mirror = picked!!
+                                    val ownerId = clientId.ifBlank { data.clients.firstOrNull()?.id }
+                                    val ownerName = data.clients.firstOrNull { it.id == ownerId }?.fullName ?: "بدون موكل"
+                                    scope.launch(Dispatchers.IO) {
+                                        DriveVault.save(context, "${title.trim()} - $ownerName", mirror.mimeType, mirror.bytes)
+                                    }
                                 }
-                            }
-                            title = ""; category = "other"; caseId = ""; picked = null; showAdd = false
-                            onRefresh()
-                        }.onFailure { onMessage(friendlyError(it)) }
-                        busy = false
+                                title = ""; category = "other"; caseId = ""; picked = null; showAdd = false
+                                onRefresh()
+                            }.onFailure { onMessage(friendlyError(it)) }
+                            busy = false
+                        }
                     }
                 }
             }
