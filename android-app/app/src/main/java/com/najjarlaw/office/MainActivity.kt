@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.net.Uri
@@ -264,6 +265,14 @@ private fun SplashScreen() {
                     CircleShape
                 )
         )
+        Column(
+            Modifier.align(Alignment.TopCenter).padding(top = 62.dp)
+                .graphicsLayer { this.alpha = alpha.value },
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(OFFICE_NAME, color = Cream, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+            Text(OFFICE_NAME_EN, color = Gold, fontSize = 11.5.sp, textAlign = TextAlign.Center)
+        }
         Image(
             painter = painterResource(R.drawable.logo),
             contentDescription = "شعار المكتب",
@@ -276,11 +285,29 @@ private fun SplashScreen() {
                 }
         )
         Column(
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 52.dp),
+            Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp)
+                .background(Color(0x0DFFFFFF), RoundedCornerShape(16.dp))
+                .border(1.dp, Gold.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                .padding(horizontal = 18.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(OFFICE_NAME, color = Cream, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-            Text(OFFICE_NAME_EN, color = Gold, fontSize = 11.sp, textAlign = TextAlign.Center)
+            Text(
+                "تصميم وبرمجة م/احمد حسين محسون",
+                color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("✆", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(4.dp))
+                    Text("734840710", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("✈", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.width(4.dp))
+                    Text("771421919", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                }
+            }
         }
     }
 }
@@ -925,7 +952,7 @@ private fun HomeScreen(
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, Border)
         ) {
-            Row(modifier = Modifier.padding(18.dp).heightIn(min = 120.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                     Text(
                         "مرحبًا، ${data.profile?.fullName?.trim()?.ifBlank { data.profile.username.orEmpty() } ?: "مستخدم"}",
@@ -961,13 +988,13 @@ private fun HomeScreen(
         if (isAdmin) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (canAccess("cases")) QuickAction("قضية جديدة", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_new_case) { onNavigate(Tab.Cases) }
-                if (canAccess("clients")) QuickAction("موكل جديد", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_new_client) { onNavigate(Tab.Clients) }
-                if (canAccess("cases")) QuickAction("جلسة", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_session) { onOpenSub("calendar") }
+                if (canAccess("clients")) QuickAction("الموكلون", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_new_client) { onNavigate(Tab.Clients) }
+                if (canAccess("cases")) QuickAction("الجلسات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_session) { onOpenSub("calendar") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                if (canAccess("documents")) QuickAction("مستند", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_document) { onNavigate(Tab.Documents) }
-                if (canAccess("finance")) QuickAction("فاتورة/دفعة", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_invoice) { onOpenSub("finance") }
-                if (canAccess("consultations")) QuickAction("استشارة", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_consultation) { onOpenSub("consultations") }
+                if (canAccess("documents")) QuickAction("المستندات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_document) { onNavigate(Tab.Documents) }
+                if (canAccess("finance")) QuickAction("الفواتير", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_invoice) { onOpenSub("finance") }
+                if (canAccess("consultations")) QuickAction("الاستشارات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_consultation) { onOpenSub("consultations") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (canAccess("archive")) QuickAction("الأرشيف", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_archive) { onOpenSub("archive") }
@@ -1267,7 +1294,7 @@ private fun QuickAction(
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
     ) {
         Column(
-            Modifier.fillMaxSize().padding(10.dp),
+            Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 3.dp),
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -1275,17 +1302,17 @@ private fun QuickAction(
                 Image(
                     painter = painterResource(iconRes),
                     contentDescription = label,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.size(52.dp)
                 )
             } else {
-                Text(icon, color = Gold, fontSize = 26.sp, maxLines = 1)
+                Text(icon, color = Gold, fontSize = 40.sp, maxLines = 1)
             }
-            Spacer(Modifier.height(5.dp))
+            Spacer(Modifier.height(2.dp))
             Text(
                 label,
                 color = Color(0xFFEAE6DD),
-                fontSize = 11.sp,
-                lineHeight = 15.sp,
+                fontSize = 16.sp,
+                lineHeight = 19.sp,
                 fontWeight = FontWeight.Bold,
                 textAlign = TextAlign.Center,
                 maxLines = 2
@@ -4070,10 +4097,18 @@ private class StatementPdf(private val context: Context) {
         startPage()
         val logo = runCatching { BitmapFactory.decodeResource(context.resources, R.drawable.logo) }.getOrNull()
         if (logo != null) {
-            val logoHeight = 76f
+            val logoHeight = 80f
             val logoWidth = logoHeight * logo.width / logo.height
-            val scaled = Bitmap.createScaledBitmap(logo, logoWidth.toInt(), logoHeight.toInt(), true)
-            canvas!!.drawBitmap(scaled, (pageWidth - logoWidth) / 2f, y, null)
+            // Draw the full resolution bitmap into a small destination rectangle:
+            // the PDF keeps the sharp source instead of a blurry pre-scaled copy.
+            val src = Rect(0, 0, logo.width, logo.height)
+            val dst = Rect(
+                ((pageWidth - logoWidth) / 2f).toInt(),
+                y.toInt(),
+                ((pageWidth + logoWidth) / 2f).toInt(),
+                (y + logoHeight).toInt()
+            )
+            canvas!!.drawBitmap(logo, src, dst, Paint(Paint.FILTER_BITMAP_FLAG))
             y += logoHeight + 8f
         }
         paragraph(OFFICE_NAME, 17f, isBold = true, align = TextLayout.Alignment.ALIGN_CENTER, leading = 2f)
