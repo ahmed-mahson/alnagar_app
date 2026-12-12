@@ -140,7 +140,9 @@ private val PERMISSION_OPTIONS = listOf(
     "consultations" to "الاستشارات",
     "archive" to "الأرشيف",
     "users" to "إدارة المستخدمين",
-    "settings" to "الإعدادات"
+    "settings" to "الإعدادات",
+    "edit" to "التعديل (قضايا، جلسات، فواتير، مستندات، استشارات)",
+    "delete" to "الحذف (قضايا، جلسات، فواتير، مستندات، استشارات)"
 )
 
 private fun permissionLabel(key: String): String =
@@ -773,6 +775,24 @@ private fun NajjarLawApp(
         lastNotificationId = newest?.id
     }
 
+    // Opening a window clears the badge of its notifications.
+    LaunchedEffect(selected, subScreen) {
+        val kinds = when {
+            subScreen == "consultations" -> listOf("consultation", "consultation_reply")
+            subScreen == "finance" || subScreen?.startsWith("finance:") == true -> listOf("invoice", "payment")
+            subScreen == "users" -> listOf("user")
+            subScreen == "archive" -> listOf("document")
+            subScreen == null && selected == Tab.Documents -> listOf("document")
+            subScreen == null && selected == Tab.Profile ->
+                listOf("general", "user", "invoice", "payment", "document", "consultation", "consultation_reply")
+            else -> emptyList()
+        }
+        if (kinds.isNotEmpty() && data.notifications.any { !it.isRead && it.kind in kinds }) {
+            runCatching { repository.markNotificationsRead(kinds) }
+            refresh()
+        }
+    }
+
     val tabs = if (isAdmin || staffView) {
         buildList {
             add(Tab.Home)
@@ -1057,6 +1077,8 @@ private fun HomeScreen(
         }
 
         SectionTitle(if (isAdmin) "إجراءات سريعة" else "الإجراءات السريعة")
+        val unreadKinds = data.notifications.filter { !it.isRead }.map { it.kind }.toSet()
+        fun hasNew(vararg kinds: String) = kinds.any { it in unreadKinds }
         if (isAdmin) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (canAccess("cases")) QuickAction("قضية جديدة", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_new_case) { onNavigate(Tab.Cases) }
@@ -1064,25 +1086,25 @@ private fun HomeScreen(
                 if (canAccess("cases")) QuickAction("الجلسات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_session) { onOpenSub("calendar") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                if (canAccess("documents")) QuickAction("المستندات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_document) { onNavigate(Tab.Documents) }
-                if (canAccess("finance")) QuickAction("الفواتير", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_invoice) { onOpenSub("finance") }
-                if (canAccess("consultations")) QuickAction("الاستشارات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_consultation) { onOpenSub("consultations") }
+                if (canAccess("documents")) QuickAction("المستندات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_document, badge = hasNew("document")) { onNavigate(Tab.Documents) }
+                if (canAccess("finance")) QuickAction("الفواتير", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_invoice, badge = hasNew("invoice", "payment")) { onOpenSub("finance") }
+                if (canAccess("consultations")) QuickAction("الاستشارات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_consultation, badge = hasNew("consultation", "consultation_reply")) { onOpenSub("consultations") }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (canAccess("archive")) QuickAction("الأرشيف", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_archive) { onOpenSub("archive") }
-                if (canAccess("users")) QuickAction("المستخدمين", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_users) { onOpenSub("users") }
+                if (canAccess("users")) QuickAction("المستخدمون", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_users, badge = hasNew("user")) { onOpenSub("users") }
                 if (canAccess("settings")) QuickAction("الإعدادات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_settings) { onOpenSub("settings") }
             }
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 QuickAction("قضاياي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_new_case) { onOpenSub("mycases") }
                 QuickAction("جلساتي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_session) { onOpenSub("agenda") }
-                QuickAction("ملفاتي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_document) { onNavigate(Tab.Documents) }
+                QuickAction("ملفاتي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_document, badge = hasNew("document")) { onNavigate(Tab.Documents) }
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                QuickAction("إعداداتي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_settings) { onNavigate(Tab.Profile) }
-                QuickAction("الاستشارات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_consultation) { onOpenSub("consultations") }
-                QuickAction("الإشعارات", "🔔", Modifier.weight(1f), iconSize = 30f) { onNavigate(Tab.Profile) }
+                QuickAction("إعداداتي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_settings, badge = hasNew("invoice", "payment")) { onNavigate(Tab.Profile) }
+                QuickAction("الاستشارات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_consultation, badge = hasNew("consultation_reply")) { onOpenSub("consultations") }
+                QuickAction("الإشعارات", "🔔", Modifier.weight(1f), iconSize = 30f, badge = unreadKinds.isNotEmpty()) { onNavigate(Tab.Profile) }
             }
         }
 
@@ -1374,6 +1396,7 @@ private fun QuickAction(
     modifier: Modifier = Modifier,
     iconRes: Int? = null,
     iconSize: Float = 40f,
+    badge: Boolean = false,
     onClick: () -> Unit
 ) {
     Card(
@@ -1394,14 +1417,30 @@ private fun QuickAction(
             verticalArrangement = Arrangement.Center,
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (iconRes != null) {
-                Image(
-                    painter = painterResource(iconRes),
-                    contentDescription = label,
-                    modifier = Modifier.size(52.dp)
-                )
-            } else {
-                Text(icon, color = Gold, fontSize = iconSize.sp, maxLines = 1)
+            Box {
+                if (iconRes != null) {
+                    Image(
+                        painter = painterResource(iconRes),
+                        contentDescription = label,
+                        modifier = Modifier.size(52.dp)
+                    )
+                } else {
+                    Text(icon, color = Gold, fontSize = iconSize.sp, maxLines = 1)
+                }
+                if (badge) {
+                    Box(
+                        Modifier.align(Alignment.TopStart).offset(x = 2.dp, y = (-2).dp)
+                            .size(16.dp).background(Color(0xFFE53935), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_stat_office),
+                            contentDescription = "جديد",
+                            tint = Color.White,
+                            modifier = Modifier.size(10.dp)
+                        )
+                    }
+                }
             }
             Spacer(Modifier.height(2.dp))
             Text(
@@ -1727,12 +1766,14 @@ private fun CaseDetailScreen(
                     shape = RoundedCornerShape(13.dp)
                 ) { Text("أرشفة القضية", fontWeight = FontWeight.Bold) }
             }
-            OutlinedButton(
-                onClick = { confirmDeleteCase = true },
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
-                shape = RoundedCornerShape(13.dp)
-            ) { Text("حذف القضية نهائيًا", fontWeight = FontWeight.Bold) }
+            if (data.can("delete")) {
+                OutlinedButton(
+                    onClick = { confirmDeleteCase = true },
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
+                    shape = RoundedCornerShape(13.dp)
+                ) { Text("حذف القضية نهائيًا", fontWeight = FontWeight.Bold) }
+            }
         }
 
         if (showHearing && isAdmin) {
@@ -1768,17 +1809,17 @@ private fun CaseDetailScreen(
             EmptyState("لا توجد جلسات لهذه القضية.")
         } else {
             hearings.forEach { hearing ->
-                HearingCard(hearing, isAdmin) { if (isAdmin) editHearing = hearing }
+                HearingCard(hearing, isAdmin) { if (isAdmin && data.can("edit")) editHearing = hearing }
             }
         }
 
         SectionTitle("مستندات القضية")
         val docs = data.documents.filter { it.caseId == case.id }
-        if (docs.isEmpty()) EmptyState("لا توجد مستندات مرتبطة بهذه القضية.") else docs.forEach { DocumentCard(repository, it, isAdmin, onMessage) { } }
+        if (docs.isEmpty()) EmptyState("لا توجد مستندات مرتبطة بهذه القضية.") else docs.forEach { DocumentCard(repository, it, isAdmin, onMessage, canDelete = data.can("delete")) { } }
 
         SectionTitle("الملف المالي")
         val invoices = data.invoices.filter { it.clientId == case.clientId }
-        if (invoices.isEmpty()) EmptyState("لا توجد فواتير لهذا الموكل.") else invoices.forEach { InvoiceCard(repository, it, isAdmin, onMessage, onRecordPayment = {}) }
+        if (invoices.isEmpty()) EmptyState("لا توجد فواتير لهذا الموكل.") else invoices.forEach { InvoiceCard(repository, it, isAdmin, onMessage, onRecordPayment = {}, canDelete = data.can("delete")) }
     }
 
     editHearing?.let { hearing ->
@@ -1797,13 +1838,15 @@ private fun CaseDetailScreen(
                         .onFailure { onMessage(friendlyError(it)) }
                 }
             },
-            onDelete = {
-                scope.launch {
-                    runCatching { repository.deleteHearing(hearing.id) }
-                        .onSuccess { onMessage("تم حذف الجلسة."); editHearing = null; onRefresh() }
-                        .onFailure { onMessage(friendlyError(it)) }
+            onDelete = if (data.can("delete")) {
+                {
+                    scope.launch {
+                        runCatching { repository.deleteHearing(hearing.id) }
+                            .onSuccess { onMessage("تم حذف الجلسة."); editHearing = null; onRefresh() }
+                            .onFailure { onMessage(friendlyError(it)) }
+                    }
                 }
-            }
+            } else null
         )
     }
 
@@ -1951,13 +1994,17 @@ private fun ClientDetailScreen(
         }
 
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            SecondaryButton(if (edit) "إغلاق" else "تعديل البيانات", modifier = Modifier.weight(1f)) { edit = !edit }
-            OutlinedButton(
-                onClick = { confirmDelete = true },
-                modifier = Modifier.weight(1f).height(46.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
-                shape = RoundedCornerShape(13.dp)
-            ) { Text("حذف الموكل", fontWeight = FontWeight.Bold) }
+            if (data.can("edit")) {
+                SecondaryButton(if (edit) "إغلاق" else "تعديل البيانات", modifier = Modifier.weight(1f)) { edit = !edit }
+            }
+            if (data.can("delete")) {
+                OutlinedButton(
+                    onClick = { confirmDelete = true },
+                    modifier = Modifier.weight(1f).height(46.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
+                    shape = RoundedCornerShape(13.dp)
+                ) { Text("حذف الموكل", fontWeight = FontWeight.Bold) }
+            }
         }
 
         if (edit) {
@@ -1985,7 +2032,7 @@ private fun ClientDetailScreen(
 
         SectionTitle("المستندات")
         val docs = data.documents.filter { it.clientId == client.id || it.clientName == client.fullName }
-        if (docs.isEmpty()) EmptyState("لا توجد مستندات.") else docs.take(8).forEach { DocumentCard(repository, it, true, onMessage) { } }
+        if (docs.isEmpty()) EmptyState("لا توجد مستندات.") else docs.take(8).forEach { DocumentCard(repository, it, true, onMessage, canDelete = data.can("delete")) { } }
 
         SectionTitle("الملف المالي")
         FinanceContent(
@@ -2123,7 +2170,7 @@ private fun DocumentsScreen(
         ) { filter = it }
 
         if (list.isEmpty()) EmptyState("لا توجد مستندات بعد.")
-        list.forEach { doc -> DocumentCard(repository, doc, isAdmin, onMessage) { onRefresh() } }
+        list.forEach { doc -> DocumentCard(repository, doc, isAdmin, onMessage, canDelete = data.can("delete")) { onRefresh() } }
     }
 }
 
@@ -2133,6 +2180,7 @@ private fun DocumentCard(
     doc: DocumentRecord,
     isAdmin: Boolean,
     onMessage: (String) -> Unit,
+    canDelete: Boolean = isAdmin,
     onChanged: () -> Unit
 ) {
     val context = LocalContext.current
@@ -2177,7 +2225,7 @@ private fun DocumentCard(
                     ) { Text("أرشفة", fontWeight = FontWeight.Bold) }
                 }
             }
-            if (isAdmin) {
+            if (canDelete) {
                 OutlinedButton(
                     onClick = { confirmDelete = true },
                     modifier = Modifier.fillMaxWidth().height(44.dp),
@@ -2647,6 +2695,7 @@ private fun ConsultationsScreen(
     var picked by remember { mutableStateOf<PickedFile?>(null) }
     var busy by remember { mutableStateOf(false) }
     var replyFor by remember { mutableStateOf<ConsultationRecord?>(null) }
+    var deleteFor by remember { mutableStateOf<ConsultationRecord?>(null) }
     val scope = rememberCoroutineScope()
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -2690,10 +2739,11 @@ private fun ConsultationsScreen(
                 repository = repository,
                 isAdmin = isAdmin,
                 onMessage = onMessage,
-                onReply = if (isAdmin) { { replyFor = consultation } } else null
+                onReply = if (isAdmin && data.can("edit")) { { replyFor = consultation } } else null
             )
             if (isAdmin) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (data.can("edit")) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     listOf("confirmed" to "تأكيد", "completed" to "إكمال", "cancelled" to "إلغاء").forEach { (value, label) ->
                         Text(
                             label, color = Gold, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
@@ -2707,6 +2757,14 @@ private fun ConsultationsScreen(
                                 }.padding(vertical = 8.dp)
                         )
                     }
+                }
+                }
+                if (data.can("delete")) {
+                    Text(
+                        "حذف الاستشارة", color = Danger, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().background(Surface, RoundedCornerShape(9.dp)).border(1.dp, Danger.copy(alpha = 0.4f), RoundedCornerShape(9.dp))
+                            .clickable { deleteFor = consultation }.padding(vertical = 8.dp)
+                    )
                 }
             }
         }
@@ -2743,6 +2801,26 @@ private fun ConsultationsScreen(
                 ) { Text("إرسال الرد", color = Gold, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(onClick = { replyFor = null }) { Text("إلغاء", color = Muted) } }
+        )
+    }
+
+    deleteFor?.let { consultation ->
+        AlertDialog(
+            onDismissRequest = { deleteFor = null },
+            title = { Text("حذف الاستشارة", fontWeight = FontWeight.ExtraBold) },
+            text = { Text("سيتم حذف الاستشارة «${consultation.subject}» ومرفقها نهائيًا. لا يمكن التراجع.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    val target = consultation
+                    deleteFor = null
+                    scope.launch {
+                        runCatching { repository.deleteConsultation(target.id, target.attachmentPath) }
+                            .onSuccess { onMessage("تم حذف الاستشارة."); onRefresh() }
+                            .onFailure { onMessage(friendlyError(it)) }
+                    }
+                }) { Text("حذف", color = Danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("إلغاء", color = Muted) } }
         )
     }
 }
@@ -2987,8 +3065,9 @@ private fun ColumnScope.FinanceContent(
                 isAdmin = true,
                 onMessage = onMessage,
                 onRecordPayment = { paymentFor = invoice },
-                onEdit = { editFor = invoice },
-                onDeleted = onRefresh
+                onEdit = if (data.can("edit")) ({ editFor = invoice }) else null,
+                onDeleted = onRefresh,
+                canDelete = data.can("delete")
             )
         }
 
@@ -3142,7 +3221,8 @@ private fun InvoiceCard(
     onMessage: (String) -> Unit,
     onRecordPayment: () -> Unit,
     onEdit: (() -> Unit)? = null,
-    onDeleted: () -> Unit = {}
+    onDeleted: () -> Unit = {},
+    canDelete: Boolean = isAdmin
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -3180,7 +3260,7 @@ private fun InvoiceCard(
             if (isAdmin && onEdit != null) {
                 SecondaryButton("تعديل الفاتورة", modifier = Modifier.fillMaxWidth()) { onEdit() }
             }
-            if (isAdmin) {
+            if (canDelete) {
                 OutlinedButton(
                     onClick = { confirmDelete = true },
                     modifier = Modifier.fillMaxWidth().height(44.dp),
@@ -3320,7 +3400,9 @@ private fun ArchiveScreen(
                             }
                         }) { Text("استعادة", color = Mint, fontWeight = FontWeight.Bold) }
                     }
-                    TextButton(onClick = { deleteFor = doc }) { Text("حذف", color = Danger, fontWeight = FontWeight.Bold) }
+                    if (data.can("delete")) {
+                        TextButton(onClick = { deleteFor = doc }) { Text("حذف", color = Danger, fontWeight = FontWeight.Bold) }
+                    }
                     TextButton(onClick = { detailsFor = null }) { Text("إغلاق", color = Muted) }
                 }
             }
@@ -4358,20 +4440,29 @@ private class StatementPdf(private val context: Context) {
 
     fun header() {
         startPage()
-        val logo = runCatching { BitmapFactory.decodeResource(context.resources, R.drawable.logo) }.getOrNull()
-        if (logo != null) {
+        val rawLogo = runCatching { BitmapFactory.decodeResource(context.resources, R.drawable.logo) }.getOrNull()
+        if (rawLogo != null) {
             val logoHeight = 80f
-            val logoWidth = logoHeight * logo.width / logo.height
-            // Draw the full resolution bitmap into a small destination rectangle:
-            // the PDF keeps the sharp source instead of a blurry pre-scaled copy.
-            val src = Rect(0, 0, logo.width, logo.height)
+            val logoWidth = logoHeight * rawLogo.width / rawLogo.height
+            // Compress the logo before embedding: flatten it on white (no alpha mask),
+            // drop to RGB_565 and keep 240 px of height, which is still sharper than
+            // the printed size. This keeps each statement well under 1 MB.
+            val targetH = 240
+            val targetW = (targetH * rawLogo.width / rawLogo.height).coerceAtLeast(1)
+            val scaled = Bitmap.createScaledBitmap(rawLogo, targetW, targetH, true)
+            val flat = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.RGB_565)
+            val painter = Canvas(flat)
+            painter.drawColor(android.graphics.Color.WHITE)
+            painter.drawBitmap(scaled, 0f, 0f, null)
+            scaled.recycle()
             val dst = Rect(
                 ((pageWidth - logoWidth) / 2f).toInt(),
                 y.toInt(),
                 ((pageWidth + logoWidth) / 2f).toInt(),
                 (y + logoHeight).toInt()
             )
-            canvas!!.drawBitmap(logo, src, dst, Paint(Paint.FILTER_BITMAP_FLAG))
+            canvas!!.drawBitmap(flat, Rect(0, 0, flat.width, flat.height), dst, Paint(Paint.FILTER_BITMAP_FLAG))
+            flat.recycle()
             y += logoHeight + 8f
         }
         paragraph(OFFICE_NAME, 17f, isBold = true, align = TextLayout.Alignment.ALIGN_CENTER, leading = 2f)

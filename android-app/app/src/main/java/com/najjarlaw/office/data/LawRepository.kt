@@ -215,6 +215,23 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         )
     }
 
+    /** Marks the signed-in user's notifications of these kinds as read. */
+    suspend fun markNotificationsRead(kinds: List<String>) {
+        val userId = uid ?: return
+        val kindFilter = if (kinds.isEmpty()) "" else "&kind=in.(${kinds.joinToString(",")})"
+        client.update(
+            "notifications",
+            "user_id=eq.$userId&is_read=eq.false$kindFilter",
+            JSONObject().put("is_read", true)
+        )
+    }
+
+    /** Admin only: permanently delete a consultation and its stored attachment. */
+    suspend fun deleteConsultation(consultationId: String, attachmentPath: String?) {
+        client.deleteRow("consultations", "id=eq.$consultationId")
+        if (!attachmentPath.isNullOrBlank()) runCatching { client.deleteObject(attachmentPath) }
+    }
+
     suspend fun updateConsultationStatus(id: String, status: String) {
         client.update(
             "consultations",
