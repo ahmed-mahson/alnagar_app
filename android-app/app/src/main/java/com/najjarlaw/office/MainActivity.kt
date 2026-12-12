@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -270,8 +271,8 @@ private fun SplashScreen() {
                 .graphicsLayer { this.alpha = alpha.value },
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Text(OFFICE_NAME, color = Cream, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-            Text(OFFICE_NAME_EN, color = Gold, fontSize = 11.5.sp, textAlign = TextAlign.Center)
+            Text(OFFICE_NAME, color = Cream, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center, maxLines = 1)
+            Text(OFFICE_NAME_EN, color = Gold, fontSize = 15.sp, textAlign = TextAlign.Center, maxLines = 1)
         }
         Image(
             painter = painterResource(R.drawable.logo),
@@ -286,8 +287,6 @@ private fun SplashScreen() {
         )
         Column(
             Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp)
-                .background(Color(0x0DFFFFFF), RoundedCornerShape(16.dp))
-                .border(1.dp, Gold.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
                 .padding(horizontal = 18.dp, vertical = 10.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
@@ -701,6 +700,16 @@ private fun NajjarLawApp(
         }
     }
 
+    // Custom chime whenever a new notification arrives.
+    var lastNotificationId by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(data.notifications.firstOrNull()?.id) {
+        val newest = data.notifications.firstOrNull()?.id
+        if (newest != null && lastNotificationId != null && newest != lastNotificationId) {
+            playNotificationSound(context)
+        }
+        lastNotificationId = newest
+    }
+
     val tabs = if (isAdmin || staffView) {
         buildList {
             add(Tab.Home)
@@ -984,7 +993,7 @@ private fun HomeScreen(
             }
         }
 
-        SectionTitle(if (isAdmin) "إجراء قضائي سريع" else "الإجراءات السريعة")
+        SectionTitle(if (isAdmin) "إجراءات سريعة" else "الإجراءات السريعة")
         if (isAdmin) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (canAccess("cases")) QuickAction("قضية جديدة", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_new_case) { onNavigate(Tab.Cases) }
@@ -998,7 +1007,7 @@ private fun HomeScreen(
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 if (canAccess("archive")) QuickAction("الأرشيف", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_archive) { onOpenSub("archive") }
-                if (canAccess("users")) QuickAction("إدارة المستخدمين", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_users) { onOpenSub("users") }
+                if (canAccess("users")) QuickAction("المستخدمين", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_users) { onOpenSub("users") }
                 if (canAccess("settings")) QuickAction("الإعدادات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_settings) { onOpenSub("settings") }
             }
         } else {
@@ -1010,7 +1019,7 @@ private fun HomeScreen(
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
                 QuickAction("إعداداتي", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_settings) { onNavigate(Tab.Profile) }
                 QuickAction("الاستشارات", modifier = Modifier.weight(1f), iconRes = R.drawable.icon_consultation) { onOpenSub("consultations") }
-                QuickAction("الإشعارات", "🔔", Modifier.weight(1f)) { onNavigate(Tab.Profile) }
+                QuickAction("الإشعارات", "🔔", Modifier.weight(1f), iconSize = 30f) { onNavigate(Tab.Profile) }
             }
         }
 
@@ -1049,13 +1058,13 @@ private fun MoreScreen(
 ) {
     PageColumn {
         BrandHeader("المزيد والإعدادات")
-        MenuCard("الأجندة", "المواعيد والجلسات والتنبيهات", "🗓") { onOpenSub("agenda") }
-        if (canAccess("cases")) MenuCard("الجلسات والقرارات", "متابعة الجلسات والقرارات", "⚖") { onOpenSub("calendar") }
-        if (canAccess("consultations")) MenuCard("الاستشارات", "طلبات الاستشارة الواردة", "✉") { onOpenSub("consultations") }
-        if (canAccess("finance")) MenuCard("الملف المالي", "الفواتير والمدفوعات", "﷼") { onOpenSub("finance") }
-        if (canAccess("archive")) MenuCard("الأرشيف", "المستندات المؤرشفة والاستعادة", "🗄") { onOpenSub("archive") }
-        if (canAccess("users")) MenuCard("إدارة المستخدمين", "الحسابات والصلاحيات", "⚙", onOpenUsers)
-        if (canAccess("settings")) MenuCard("الإعدادات", "الحساب والمزامنة مع Google Drive", "🔧", onOpenSettings)
+        MenuCard("الأجندة", "المواعيد والجلسات والتنبيهات", R.drawable.icon_session) { onOpenSub("agenda") }
+        if (canAccess("cases")) MenuCard("الجلسات والقرارات", "متابعة الجلسات والقرارات", R.drawable.icon_session) { onOpenSub("calendar") }
+        if (canAccess("consultations")) MenuCard("الاستشارات", "طلبات الاستشارة الواردة", R.drawable.icon_consultation) { onOpenSub("consultations") }
+        if (canAccess("finance")) MenuCard("الملف المالي", "الفواتير والمدفوعات", R.drawable.icon_invoice) { onOpenSub("finance") }
+        if (canAccess("archive")) MenuCard("الأرشيف", "المستندات المؤرشفة والاستعادة", R.drawable.icon_archive) { onOpenSub("archive") }
+        if (canAccess("users")) MenuCard("إدارة المستخدمين", "الحسابات والصلاحيات", R.drawable.icon_users, onOpenUsers)
+        if (canAccess("settings")) MenuCard("الإعدادات", "الحساب والمزامنة مع Google Drive", R.drawable.icon_settings, onOpenSettings)
         MenuCard("عن التطبيق", "مكتب المحامي د.عبدالناصر النجار", "ⓘ") { onOpenSub("about") }
         Spacer(Modifier.height(6.dp))
         OutlinedButton(
@@ -1278,6 +1287,7 @@ private fun QuickAction(
     icon: String = "",
     modifier: Modifier = Modifier,
     iconRes: Int? = null,
+    iconSize: Float = 40f,
     onClick: () -> Unit
 ) {
     Card(
@@ -1305,7 +1315,7 @@ private fun QuickAction(
                     modifier = Modifier.size(52.dp)
                 )
             } else {
-                Text(icon, color = Gold, fontSize = 40.sp, maxLines = 1)
+                Text(icon, color = Gold, fontSize = iconSize.sp, maxLines = 1)
             }
             Spacer(Modifier.height(2.dp))
             Text(
@@ -1322,7 +1332,17 @@ private fun QuickAction(
 }
 
 @Composable
-private fun MenuCard(title: String, subtitle: String, icon: String, onClick: () -> Unit) {
+private fun MenuCard(title: String, subtitle: String, icon: String, onClick: () -> Unit) =
+    MenuCardFrame(title, subtitle, onClick) { Text(icon, color = Gold, fontSize = 19.sp) }
+
+@Composable
+private fun MenuCard(title: String, subtitle: String, iconRes: Int, onClick: () -> Unit) =
+    MenuCardFrame(title, subtitle, onClick) {
+        Image(painter = painterResource(iconRes), contentDescription = title, modifier = Modifier.size(26.dp))
+    }
+
+@Composable
+private fun MenuCardFrame(title: String, subtitle: String, onClick: () -> Unit, iconContent: @Composable () -> Unit) {
     Card(
         modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = SurfaceLight),
@@ -1330,7 +1350,7 @@ private fun MenuCard(title: String, subtitle: String, icon: String, onClick: () 
     ) {
         Row(Modifier.fillMaxWidth().padding(15.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp).background(Gold.copy(alpha = 0.13f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                Text(icon, color = Gold, fontSize = 19.sp)
+                iconContent()
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
@@ -1583,6 +1603,7 @@ private fun CaseDetailScreen(
     var outcome by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var confirmArchive by remember { mutableStateOf(false) }
+    var confirmDeleteCase by remember { mutableStateOf(false) }
     var editHearing by remember { mutableStateOf<HearingRecord?>(null) }
 
     PageColumn {
@@ -1620,6 +1641,12 @@ private fun CaseDetailScreen(
                     shape = RoundedCornerShape(13.dp)
                 ) { Text("أرشفة القضية", fontWeight = FontWeight.Bold) }
             }
+            OutlinedButton(
+                onClick = { confirmDeleteCase = true },
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
+                shape = RoundedCornerShape(13.dp)
+            ) { Text("حذف القضية نهائيًا", fontWeight = FontWeight.Bold) }
         }
 
         if (showHearing && isAdmin) {
@@ -1683,7 +1710,33 @@ private fun CaseDetailScreen(
                         .onSuccess { onMessage("تم تحديث بيانات الجلسة."); editHearing = null; onRefresh() }
                         .onFailure { onMessage(friendlyError(it)) }
                 }
+            },
+            onDelete = {
+                scope.launch {
+                    runCatching { repository.deleteHearing(hearing.id) }
+                        .onSuccess { onMessage("تم حذف الجلسة."); editHearing = null; onRefresh() }
+                        .onFailure { onMessage(friendlyError(it)) }
+                }
             }
+        )
+    }
+
+    if (confirmDeleteCase && case != null) {
+        AlertDialog(
+            onDismissRequest = { confirmDeleteCase = false },
+            title = { Text("حذف القضية", fontWeight = FontWeight.ExtraBold) },
+            text = { Text("سيتم حذف القضية «${case.title}» وكل جلساتها نهائيًا. المستندات والفواتير المرتبطة تبقى في ملف الموكل. لا يمكن التراجع.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDeleteCase = false
+                    scope.launch {
+                        runCatching { repository.deleteCase(case.id) }
+                            .onSuccess { onMessage("تم حذف القضية."); onRefresh(); onBack() }
+                            .onFailure { onMessage(friendlyError(it)) }
+                    }
+                }) { Text("حذف", color = Danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDeleteCase = false }) { Text("إلغاء", color = Muted) } }
         )
     }
 
@@ -1991,6 +2044,7 @@ private fun DocumentCard(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var confirmDelete by remember { mutableStateOf(false) }
     Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Border)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2030,7 +2084,34 @@ private fun DocumentCard(
                     ) { Text("أرشفة", fontWeight = FontWeight.Bold) }
                 }
             }
+            if (isAdmin) {
+                OutlinedButton(
+                    onClick = { confirmDelete = true },
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
+                    shape = RoundedCornerShape(13.dp)
+                ) { Text("حذف المستند", fontWeight = FontWeight.Bold) }
+            }
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("حذف المستند", fontWeight = FontWeight.ExtraBold) },
+            text = { Text("سيتم حذف «${doc.title}» نهائيًا مع ملفه المحفوظ. لا يمكن التراجع عن العملية.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        runCatching { repository.deleteDocument(doc.id, doc.storagePath) }
+                            .onSuccess { onMessage("تم حذف المستند."); onChanged() }
+                            .onFailure { onMessage(friendlyError(it)) }
+                    }
+                }) { Text("حذف", color = Danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("إلغاء", color = Muted) } }
+        )
     }
 }
 
@@ -2368,7 +2449,8 @@ private fun HearingDecisionDialog(
 private fun HearingEditDialog(
     hearing: HearingRecord,
     onDismiss: () -> Unit,
-    onSave: (String, String, String, String, String, String, String, String) -> Unit
+    onSave: (String, String, String, String, String, String, String, String) -> Unit,
+    onDelete: (() -> Unit)? = null
 ) {
     var date by remember(hearing.id) { mutableStateOf(hearing.scheduledAt.take(10)) }
     var time by remember(hearing.id) {
@@ -2380,6 +2462,7 @@ private fun HearingEditDialog(
     var status by remember(hearing.id) { mutableStateOf(hearing.status) }
     var outcome by remember(hearing.id) { mutableStateOf(hearing.outcome.orEmpty()) }
     var nextSteps by remember(hearing.id) { mutableStateOf(hearing.nextSteps.orEmpty()) }
+    var confirmDelete by remember(hearing.id) { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -2409,7 +2492,21 @@ private fun HearingEditDialog(
                 onClick = { onSave(date, time, room, purpose, judge, status, outcome, nextSteps) }
             ) { Text("حفظ التعديلات", color = Gold, fontWeight = FontWeight.Bold) }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("إلغاء", color = Muted) } }
+        dismissButton = {
+            Row {
+                if (onDelete != null) {
+                    TextButton(onClick = {
+                        if (confirmDelete) onDelete() else confirmDelete = true
+                    }) {
+                        Text(
+                            if (confirmDelete) "تأكيد الحذف" else "حذف الجلسة",
+                            color = Danger, fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+                TextButton(onClick = onDismiss) { Text("إلغاء", color = Muted) }
+            }
+        }
     )
 }
 
@@ -2652,7 +2749,6 @@ private fun ColumnScope.FinanceContent(
     val focusClient = clientIdFilter?.let { id -> data.clients.firstOrNull { it.id == id } }
     val invoices = if (clientIdFilter == null) data.invoices else data.invoices.filter { it.clientId == clientIdFilter }
     var showAdd by remember { mutableStateOf(false) }
-    var number by remember { mutableStateOf("") }
     var clientId by remember(clientIdFilter) { mutableStateOf(clientIdFilter.orEmpty()) }
     var total by remember { mutableStateOf("") }
     var paid by remember { mutableStateOf("") }
@@ -2669,6 +2765,15 @@ private fun ColumnScope.FinanceContent(
                 runCatching { readPickedFile(context, uri) }.onSuccess { picked = it }.onFailure { onMessage("تعذر قراءة الملف.") }
             }
         }
+    }
+
+    /** Next sequential invoice number for a client: 1, 2, 3 ... */
+    fun nextInvoiceNumber(forClientId: String): String {
+        val highest = data.invoices
+            .filter { it.clientId == forClientId }
+            .mapNotNull { it.invoiceNumber.trim().toIntOrNull() }
+            .maxOrNull() ?: 0
+        return (highest + 1).toString()
     }
 
     fun statementText(): String {
@@ -2732,8 +2837,11 @@ private fun ColumnScope.FinanceContent(
                     if (clientIdFilter == null) {
                         ChoiceField("الموكل", data.clients.map { it.id to (it.fullName.ifBlank { it.username.orEmpty() }) }, clientId.ifBlank { data.clients.first().id }) { clientId = it; invoiceCaseId = "" }
                     }
-                    AppField(number, { number = it }, "رقم الفاتورة")
                     val formClientId = clientId.ifBlank { data.clients.first().id }
+                    Text(
+                        "رقم الفاتورة التلقائي: ${nextInvoiceNumber(formClientId)}",
+                        color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start
+                    )
                     val formCases = data.cases.filter { it.clientId == formClientId }
                     if (formCases.isNotEmpty()) {
                         ChoiceField("القضية (اختياري)", listOf("" to "بدون قضية") + formCases.map { it.id to "${it.caseNumber} · ${caseTypeLabel(it.caseType)}" }, invoiceCaseId) { invoiceCaseId = it }
@@ -2742,11 +2850,11 @@ private fun ColumnScope.FinanceContent(
                     AppField(paid, { paid = it.filter { c -> c.isDigit() || c == '.' } }, "المبلغ المدفوع", KeyboardType.Number)
                     StatusChips(listOf("unpaid" to "غير مدفوعة", "partial" to "جزئية", "paid" to "مدفوعة"), status) { status = it }
                     FilePickerField(picked, onPick = { picker.launch(arrayOf("application/pdf", "image/*")) }, onClear = { picked = null })
-                    PrimaryButton(if (busy) "جارٍ الحفظ..." else "حفظ الفاتورة وإشعار الموكل", enabled = !busy && number.isNotBlank()) {
+                    PrimaryButton(if (busy) "جارٍ الحفظ..." else "حفظ الفاتورة وإشعار الموكل", enabled = !busy) {
                         busy = true
                         val targetId = clientId.ifBlank { data.clients.first().id }
                         val target = data.clients.firstOrNull { it.id == targetId }
-                        val invoiceNumber = number.trim()
+                        val invoiceNumber = nextInvoiceNumber(targetId)
                         val totalValue = total.toDoubleOrNull() ?: 0.0
                         val paidValue = paid.toDoubleOrNull() ?: 0.0
                         scope.launch {
@@ -2767,7 +2875,7 @@ private fun ColumnScope.FinanceContent(
                                         (totalValue - paidValue).coerceAtLeast(0.0)),
                                     onMessage
                                 )
-                                number = ""; total = ""; paid = ""; status = "unpaid"; picked = null; invoiceCaseId = ""; showAdd = false
+                                total = ""; paid = ""; status = "unpaid"; picked = null; invoiceCaseId = ""; showAdd = false
                                 onRefresh()
                             }.onFailure { onMessage(friendlyError(it)) }
                             busy = false
@@ -2786,7 +2894,8 @@ private fun ColumnScope.FinanceContent(
                 isAdmin = true,
                 onMessage = onMessage,
                 onRecordPayment = { paymentFor = invoice },
-                onEdit = { editFor = invoice }
+                onEdit = { editFor = invoice },
+                onDeleted = onRefresh
             )
         }
 
@@ -2939,10 +3048,12 @@ private fun InvoiceCard(
     isAdmin: Boolean,
     onMessage: (String) -> Unit,
     onRecordPayment: () -> Unit,
-    onEdit: (() -> Unit)? = null
+    onEdit: (() -> Unit)? = null,
+    onDeleted: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var confirmDelete by remember { mutableStateOf(false) }
     Card(colors = CardDefaults.cardColors(containerColor = Surface), shape = RoundedCornerShape(15.dp), border = BorderStroke(1.dp, Border)) {
         Column(Modifier.fillMaxWidth().padding(13.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2976,7 +3087,34 @@ private fun InvoiceCard(
             if (isAdmin && onEdit != null) {
                 SecondaryButton("تعديل الفاتورة", modifier = Modifier.fillMaxWidth()) { onEdit() }
             }
+            if (isAdmin) {
+                OutlinedButton(
+                    onClick = { confirmDelete = true },
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Danger),
+                    shape = RoundedCornerShape(13.dp)
+                ) { Text("حذف الفاتورة", fontWeight = FontWeight.Bold) }
+            }
         }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("حذف الفاتورة", fontWeight = FontWeight.ExtraBold) },
+            text = { Text("سيتم حذف الفاتورة ${invoice.invoiceNumber} مع دفعاتها المرتبطة نهائيًا. لا يمكن التراجع.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    scope.launch {
+                        runCatching { repository.deleteInvoice(invoice.id) }
+                            .onSuccess { onMessage("تم حذف الفاتورة."); onDeleted() }
+                            .onFailure { onMessage(friendlyError(it)) }
+                    }
+                }) { Text("حذف", color = Danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("إلغاء", color = Muted) } }
+        )
     }
 }
 
@@ -3007,6 +3145,7 @@ private fun ArchiveScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
     var detailsFor by remember { mutableStateOf<DocumentRecord?>(null) }
+    var deleteFor by remember { mutableStateOf<DocumentRecord?>(null) }
 
     val names = remember(data.clients, data.profile) {
         HashMap<String, String>().apply {
@@ -3088,9 +3227,30 @@ private fun ArchiveScreen(
                             }
                         }) { Text("استعادة", color = Mint, fontWeight = FontWeight.Bold) }
                     }
+                    TextButton(onClick = { deleteFor = doc }) { Text("حذف", color = Danger, fontWeight = FontWeight.Bold) }
                     TextButton(onClick = { detailsFor = null }) { Text("إغلاق", color = Muted) }
                 }
             }
+        )
+    }
+
+    deleteFor?.let { doc ->
+        AlertDialog(
+            onDismissRequest = { deleteFor = null },
+            title = { Text("حذف المستند نهائيًا", fontWeight = FontWeight.ExtraBold) },
+            text = { Text("سيتم حذف «${doc.title}» وملفه المحفوظ نهائيًا. لا يمكن التراجع.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    deleteFor = null
+                    detailsFor = null
+                    scope.launch {
+                        runCatching { repository.deleteDocument(doc.id, doc.storagePath) }
+                            .onSuccess { onMessage("تم حذف المستند."); reloadKey++; onRefresh() }
+                            .onFailure { onMessage(friendlyError(it)) }
+                    }
+                }) { Text("حذف", color = Danger, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = { TextButton(onClick = { deleteFor = null }) { Text("إلغاء", color = Muted) } }
         )
     }
 }
@@ -3331,6 +3491,7 @@ private fun AdminSettingsScreen(
     var backupJson by remember { mutableStateOf<String?>(null) }
     var driveLinked by remember { mutableStateOf(DriveVault.isLinked(context)) }
     var driveFiles by remember { mutableStateOf<List<DriveEntry>>(emptyList()) }
+    var driveFilesOpen by remember { mutableStateOf(false) }
     var deleteDriveEntry by remember { mutableStateOf<DriveEntry?>(null) }
     var uploading by remember { mutableStateOf(false) }
 
@@ -3432,15 +3593,23 @@ private fun AdminSettingsScreen(
                 HorizontalDivider(color = Border)
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("ملفات Google Drive", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                    Row(
+                        modifier = Modifier.weight(1f).clickable { driveFilesOpen = !driveFilesOpen },
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(if (driveFilesOpen) "▴" else "▾", color = Gold, fontSize = 12.sp)
+                        Spacer(Modifier.width(5.dp))
+                        Text("ملفات Google Drive (${driveFiles.size})", color = Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
+                    }
                     Text("تحديث", color = Gold, fontSize = 11.sp, fontWeight = FontWeight.Bold, modifier = Modifier.clickable {
                         scope.launch(Dispatchers.IO) { driveFiles = DriveVault.list(context) }
                     })
                 }
-                if (driveFiles.isEmpty()) {
-                    Text("لا توجد ملفات في المجلد المرتبط بعد.", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
-                } else {
-                    driveFiles.take(40).forEach { entry ->
+                if (driveFilesOpen) {
+                    if (driveFiles.isEmpty()) {
+                        Text("لا توجد ملفات في المجلد المرتبط بعد.", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
+                    } else {
+                        driveFiles.take(40).forEach { entry ->
                         Row(
                             Modifier.fillMaxWidth()
                                 .background(Surface, RoundedCornerShape(11.dp))
@@ -3468,6 +3637,7 @@ private fun AdminSettingsScreen(
                                 )
                             }
                         }
+                    }
                     }
                 }
 
@@ -4194,6 +4364,19 @@ private class StatementPdf(private val context: Context) {
         file.outputStream().use { document.writeTo(it) }
         document.close()
         return file
+    }
+}
+
+private var notificationPlayer: MediaPlayer? = null
+
+/** Plays the office's custom chime when a new notification arrives. */
+private fun playNotificationSound(context: Context) {
+    runCatching {
+        notificationPlayer?.release()
+        notificationPlayer = MediaPlayer.create(context.applicationContext, R.raw.notification_chime)?.apply {
+            setOnCompletionListener { it.release() }
+            start()
+        }
     }
 }
 

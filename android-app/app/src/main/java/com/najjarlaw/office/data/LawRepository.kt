@@ -595,6 +595,27 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         runCatching { client.deleteObject(path) }
     }
 
+    /** Admin only: permanently delete a document (row + stored file). */
+    suspend fun deleteDocument(documentId: String, storagePath: String?) {
+        client.deleteRow("documents", "id=eq.$documentId")
+        if (!storagePath.isNullOrBlank()) runCatching { client.deleteObject(storagePath) }
+    }
+
+    /** Admin only: permanently delete an invoice (its payments cascade). */
+    suspend fun deleteInvoice(invoiceId: String) {
+        client.deleteRow("invoices", "id=eq.$invoiceId")
+    }
+
+    /** Admin only: permanently delete a case (hearings cascade, files unlink). */
+    suspend fun deleteCase(caseId: String) {
+        client.deleteRow("cases", "id=eq.$caseId")
+    }
+
+    /** Admin only: permanently delete one hearing. */
+    suspend fun deleteHearing(hearingId: String) {
+        client.deleteRow("hearings", "id=eq.$hearingId")
+    }
+
     suspend fun buildBackup(): String {
         val data = loadPortal()
         val root = JSONObject()
