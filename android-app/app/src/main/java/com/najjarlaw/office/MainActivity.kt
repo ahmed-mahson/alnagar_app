@@ -585,8 +585,20 @@ private fun AccountGate(
                 }
             }
             .onFailure {
-                error = it.message
-                state = AccountState.Failed
+                val cached = repository.cachedPortal?.profile ?: profile
+                if (cached != null) {
+                    // Offline: open the app on the saved copy instead of an error screen.
+                    profile = cached
+                    state = when (cached.status) {
+                        "approved" -> AccountState.Approved
+                        "rejected" -> AccountState.Rejected
+                        else -> AccountState.Pending
+                    }
+                    error = null
+                } else {
+                    error = friendlyError(it)
+                    state = AccountState.Failed
+                }
             }
     }
 
@@ -1568,7 +1580,12 @@ private fun NextHearingCard(hearing: HearingRecord, onClick: () -> Unit) {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                 Text(hearing.caseTitle ?: hearing.purpose ?: "جلسة", color = Color(0xFF1C1B18), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Start)
-                Text("${hearing.courtroom ?: "—"} · $time", color = Color(0xFF655331), fontSize = 10.sp, textAlign = TextAlign.Start)
+                Text(
+                    listOfNotNull(hearing.caseNumber?.let { "قضية $it" }, hearing.caseType?.let { caseTypeLabel(it) }, time)
+                        .joinToString(" · "),
+                    color = Color(0xFF655331), fontSize = 10.sp, textAlign = TextAlign.Start
+                )
+                Text("المحكمة: ${hearing.court ?: hearing.courtroom ?: "—"} · القاضي: ${hearing.judge ?: "—"}", color = Color(0xFF655331), fontSize = 10.sp, textAlign = TextAlign.Start)
             }
         }
     }
@@ -2436,8 +2453,15 @@ private fun AgendaEventCard(hearing: HearingRecord, isAdmin: Boolean, onClick: (
             Spacer(Modifier.width(11.dp))
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                 Text(hearing.caseTitle ?: hearing.purpose ?: "جلسة", color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
-                Text("${hearing.courtroom ?: "—"} · $time · ${statusLabel(hearing.status)}", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
+                Text(
+                    listOfNotNull(hearing.caseNumber?.let { "قضية $it" }, hearing.caseType?.let { caseTypeLabel(it) }, time, statusLabel(hearing.status))
+                        .joinToString(" · "),
+                    color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start
+                )
+                Text("المحكمة: ${hearing.court ?: hearing.courtroom ?: "—"}", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
+                Text("القاضي: ${hearing.judge ?: "—"}", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
                 if (!hearing.outcome.isNullOrBlank()) Text("القرار: ${hearing.outcome}", color = Mint, fontSize = 10.sp, textAlign = TextAlign.Start)
+                if (!hearing.nextSteps.isNullOrBlank()) Text("التالي: ${hearing.nextSteps}", color = Color(0xFFB7A878), fontSize = 10.sp, textAlign = TextAlign.Start)
             }
             if (tag.isNotBlank()) {
                 Text(
@@ -2667,7 +2691,13 @@ private fun HearingCard(hearing: HearingRecord, isAdmin: Boolean, onClick: () ->
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.Start) {
                 Text(hearing.caseTitle ?: hearing.purpose ?: "جلسة", color = Cream, fontSize = 13.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Start)
-                Text("${hearing.courtroom ?: "—"} · $time · ${statusLabel(hearing.status)}", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
+                Text(
+                    listOfNotNull(hearing.caseNumber?.let { "قضية $it" }, hearing.caseType?.let { caseTypeLabel(it) }, time, statusLabel(hearing.status))
+                        .joinToString(" · "),
+                    color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start
+                )
+                Text("المحكمة: ${hearing.court ?: hearing.courtroom ?: "—"}", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
+                Text("القاضي: ${hearing.judge ?: "—"}", color = Muted, fontSize = 10.sp, textAlign = TextAlign.Start)
                 if (!hearing.outcome.isNullOrBlank()) Text("القرار: ${hearing.outcome}", color = Mint, fontSize = 10.sp, textAlign = TextAlign.Start)
                 if (!hearing.nextSteps.isNullOrBlank()) Text("التالي: ${hearing.nextSteps}", color = Color(0xFFB7A878), fontSize = 10.sp, textAlign = TextAlign.Start)
             }
@@ -3482,8 +3512,9 @@ private fun AdminUsersScreen(repository: LawRepository, onBack: () -> Unit) {
                     AppField(newUsername, { newUsername = it }, "اسم المستخدم")
                     AppField(newPhone, { newPhone = it }, "رقم الجوال", KeyboardType.Phone)
                     AppField(newPassword, { newPassword = it }, "كلمة المرور", KeyboardType.Password)
+                    Text("كلمة المرور: 4 أحرف على الأقل", color = Muted, fontSize = 9.sp, textAlign = TextAlign.Start)
                     StatusChips(listOf("assistant" to "مساعد", "lawyer" to "محامٍ"), newRole) { newRole = it }
-                    PrimaryButton(if (busyId == "create") "جارٍ الإنشاء..." else "إنشاء الحساب", enabled = busyId == null && newUsername.trim().length >= 3 && newPhone.trim().length >= 7 && newPassword.length >= 6) {
+                    PrimaryButton(if (busyId == "create") "جارٍ الإنشاء..." else "إنشاء الحساب", enabled = busyId == null && newUsername.trim().length >= 3 && newPhone.trim().length >= 7 && newPassword.length >= 4) {
                         scope.launch {
                             busyId = "create"
                             message = null
@@ -4044,6 +4075,13 @@ private fun documentSender(doc: DocumentRecord, names: Map<String, String>): Str
 private fun friendlyError(error: Throwable): String {
     val message = error.message.orEmpty()
     return when {
+        message.contains("Unable to resolve host", true) ||
+            message.contains("UnknownHost", true) ||
+            message.contains("Failed to connect", true) ||
+            message.contains("ConnectException", true) ||
+            message.contains("SocketTimeout", true) ||
+            message.contains("timeout", true) ->
+            "تعذر الاتصال بالخادم. تحقق من اتصالك بالإنترنت ثم أعد المحاولة."
         message.contains("IDENTIFIER_NOT_FOUND") -> "لا يوجد حساب بهذا رقم الجوال أو اسم المستخدم."
         message.contains("USERNAME_TAKEN") -> "اسم المستخدم مستخدم بالفعل."
         message.contains("PHONE_TAKEN") -> "رقم الجوال مسجّل بالفعل."

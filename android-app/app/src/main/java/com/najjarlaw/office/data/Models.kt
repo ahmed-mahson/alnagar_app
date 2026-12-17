@@ -44,7 +44,10 @@ data class HearingRecord(
     val status: String,
     val judge: String? = null,
     val outcome: String? = null,
-    val nextSteps: String? = null
+    val nextSteps: String? = null,
+    val caseNumber: String? = null,
+    val caseType: String? = null,
+    val court: String? = null
 )
 
 data class DocumentRecord(

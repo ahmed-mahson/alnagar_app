@@ -460,14 +460,15 @@ class SupabaseClient(context: Context) {
             setRequestProperty("Authorization", "Bearer $bearer")
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Content-Type", contentType)
-            setRequestProperty("Content-Length", bytes.size.toString())
             extraHeaders.forEach { (key, value) -> setRequestProperty(key, value) }
             doOutput = true
+            // Stream the body instead of buffering the whole file in memory.
+            setFixedLengthStreamingMode(bytes.size)
         }
 
         return try {
             connection.outputStream.use { output ->
-                val chunk = 64 * 1024
+                val chunk = 256 * 1024
                 var sent = 0
                 while (sent < bytes.size) {
                     val count = minOf(chunk, bytes.size - sent)

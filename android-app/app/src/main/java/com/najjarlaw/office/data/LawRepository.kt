@@ -72,7 +72,7 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
             safe({ client.select("cases", "select=*&order=created_at.desc&limit=300") }, JSONArray())
         }
         val hearingsDeferred = async {
-            safe({ client.select("hearings", "select=*,cases(title)&order=scheduled_at.asc&limit=300") }, JSONArray())
+            safe({ client.select("hearings", "select=*,cases(title,case_number,case_type,court,judge)&order=scheduled_at.asc&limit=300") }, JSONArray())
         }
         val documentsDeferred = async {
             safe(
@@ -701,18 +701,24 @@ class LawRepository(private val client: SupabaseClient, context: Context? = null
         defendant = json.optString("defendant").ifBlank { null }
     )
 
-    private fun parseHearing(json: JSONObject) = HearingRecord(
-        id = json.optString("id"),
-        caseId = json.optString("case_id").ifBlank { null },
-        caseTitle = json.optJSONObject("cases")?.optString("title")?.ifBlank { null },
-        scheduledAt = json.optString("scheduled_at"),
-        courtroom = json.optString("courtroom").ifBlank { null },
-        purpose = json.optString("purpose").ifBlank { null },
-        status = json.optString("status", "scheduled"),
-        judge = json.optString("judge").ifBlank { null },
-        outcome = json.optString("outcome").ifBlank { null },
-        nextSteps = json.optString("next_steps").ifBlank { null }
-    )
+    private fun parseHearing(json: JSONObject): HearingRecord {
+        val linkedCase = json.optJSONObject("cases")
+        return HearingRecord(
+            id = json.optString("id"),
+            caseId = json.optString("case_id").ifBlank { null },
+            caseTitle = linkedCase?.optString("title")?.ifBlank { null },
+            scheduledAt = json.optString("scheduled_at"),
+            courtroom = json.optString("courtroom").ifBlank { null },
+            purpose = json.optString("purpose").ifBlank { null },
+            status = json.optString("status", "scheduled"),
+            judge = json.optString("judge").ifBlank { null } ?: linkedCase?.optString("judge")?.ifBlank { null },
+            outcome = json.optString("outcome").ifBlank { null },
+            nextSteps = json.optString("next_steps").ifBlank { null },
+            caseNumber = linkedCase?.optString("case_number")?.ifBlank { null },
+            caseType = linkedCase?.optString("case_type")?.ifBlank { null },
+            court = linkedCase?.optString("court")?.ifBlank { null }
+        )
+    }
 
     private fun parseDocument(json: JSONObject, names: Map<String, String>) = DocumentRecord(
         id = json.optString("id"),
